@@ -406,6 +406,41 @@ jobs:
               git:
                 url: https://github.com/tljk/flutter_file_picker.git
                 ref: v12.0.0-fix-ohos
+            android_file_picker:
+              git:
+                url: https://github.com/tljk/flutter_file_picker.git
+                path: packages/file_picker_android
+                ref: v12.0.0-fix-ohos
+            file_picker_darwin:
+              git:
+                url: https://github.com/tljk/flutter_file_picker.git
+                path: packages/file_picker_darwin
+                ref: v12.0.0-fix-ohos
+            file_picker_linux:
+              git:
+                url: https://github.com/tljk/flutter_file_picker.git
+                path: packages/file_picker_linux
+                ref: v12.0.0-fix-ohos
+            file_picker_ohos:
+              git:
+                url: https://github.com/tljk/flutter_file_picker.git
+                path: packages/file_picker_ohos
+                ref: v12.0.0-fix-ohos
+            windows_file_picker:
+              git:
+                url: https://github.com/tljk/flutter_file_picker.git
+                path: packages/file_picker_windows
+                ref: v12.0.0-fix-ohos
+            file_picker_web:
+              git:
+                url: https://github.com/tljk/flutter_file_picker.git
+                path: packages/file_picker_web
+                ref: v12.0.0-fix-ohos
+            file_picker_platform_interface:
+              git:
+                url: https://github.com/tljk/flutter_file_picker.git
+                path: packages/file_picker_platform_interface
+                ref: v12.0.0-fix-ohos
             mobile_scanner:
               git:
                 url: https://github.com/tljk/mobile_scanner.git
