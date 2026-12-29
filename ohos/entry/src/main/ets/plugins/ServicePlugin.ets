@@ -14,6 +14,32 @@ import { ServiceObservation, State, VpnOptions } from '../models/State'
 import { globalState, RunState } from '../GlobalState';
 import EntryAbility from '../entryability/EntryAbility';
 import VpnCardManager from '../managers/VpnCardManager'
+import { hilog } from '@kit.PerformanceAnalysisKit'
+
+const HILOG_DOMAIN = 0x0001
+const HILOG_TAG = 'FlClashService'
+
+function logService(level: 'info' | 'warn' | 'error', message: string): void {
+  const formatted = `[${HILOG_TAG}] ${message}`
+  try {
+    if (level === 'error') hilog.error(HILOG_DOMAIN, HILOG_TAG, '%{public}s', message)
+    else if (level === 'warn') hilog.warn(HILOG_DOMAIN, HILOG_TAG, '%{public}s', message)
+    else hilog.info(HILOG_DOMAIN, HILOG_TAG, '%{public}s', message)
+  } catch (_) {
+    if (level === 'error') console.error(formatted)
+    else if (level === 'warn') console.warn(formatted)
+    else console.info(formatted)
+  }
+}
+
+function summarizeVpnAccess(options: VpnOptions | null | undefined): string {
+  if (!options) return 'vpnOptions=null'
+  const ac = options.accessControlProps
+  if (!ac) return `enable=${options.enable} accessControl=null`
+  const allowLen = Array.isArray(ac.acceptList) ? ac.acceptList.length : 0
+  const denyLen = Array.isArray(ac.rejectList) ? ac.rejectList.length : 0
+  return `enable=${options.enable} acEnable=${ac.enable} mode=${ac.mode} accept=${allowLen} reject=${denyLen} mtu=${options.mtu}`
+}
 
 function sanitizeMessage(message: string, secret: string): string {
   let out = message ?? ''
@@ -446,7 +472,13 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       result.success("Invalid shared state")
       return
     }
+    const previousOptions = globalState.state?.vpnOptions ?? null
+    if ((parsed.vpnOptions === null || parsed.vpnOptions === undefined) && previousOptions !== null) {
+      // Never wipe a valid cached VpnOptions with a transient loading snapshot.
+      parsed.vpnOptions = previousOptions
+    }
     globalState.state = parsed
+    logService('info', `syncState: ${summarizeVpnAccess(parsed.vpnOptions)}`)
     const profileName = parsed.currentProfileName ?? 'FlClash'
     const easyTierEnable = parsed.vpnOptions?.easyTier?.enable ?? false
     if (this.lastCardProfile !== profileName || this.lastCardEasyTier !== easyTierEnable) {
@@ -460,6 +492,21 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
     }
     this.parent.handleSyncState(raw).catch(() => {})
     result.success("")
+  }
+
+  private vpnOptionsChanged(next: VpnOptions): boolean {
+    if (this.obsActiveOptions === null) return true
+    try {
+      return JSON.stringify(this.obsActiveOptions.accessControlProps) !== JSON.stringify(next.accessControlProps) ||
+        this.obsActiveOptions.enable !== next.enable ||
+        this.obsActiveOptions.ipv6 !== next.ipv6 ||
+        this.obsActiveOptions.mtu !== next.mtu ||
+        this.obsActiveOptions.allowBypass !== next.allowBypass ||
+        this.obsActiveOptions.dnsHijacking !== next.dnsHijacking ||
+        JSON.stringify(this.obsActiveOptions.easyTier) !== JSON.stringify(next.easyTier)
+    } catch (_) {
+      return true
+    }
   }
 
   private handleRestore(revision: number, result: MethodResult): void {
@@ -494,6 +541,12 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       globalState.observationIntent = revision
       this.obsOwner = revision
     }
+    const latestOptions = globalState.state?.vpnOptions ?? new VpnOptions()
+    if (globalState.runState === RunState.start && this.vpnOptionsChanged(latestOptions)) {
+      logService('info', `handleStart: options changed while running, restarting (${summarizeVpnAccess(latestOptions)})`)
+      this.handleRestart(revision, result, v097Contract)
+      return
+    }
     if (globalState.runState === RunState.stop) {
       globalState.runState = RunState.pending
       this.obsWanted = true
@@ -504,7 +557,8 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       ++this.cardStateRevision
       this.cardManager.publish('starting')
       this.emitObservation()
-      const options = globalState.state?.vpnOptions ?? new VpnOptions()
+      const options = latestOptions
+      logService('info', `handleStart: ${summarizeVpnAccess(options)}`)
       const networkSecret = options.easyTier?.networkSecret ?? ''
       let completed = false
       const finish = (runTime: number, error: string): void => {
@@ -599,17 +653,42 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
     result.success(v097Contract ? 0 : true)
   }
 
-  private handleRestart(revision: number, result: MethodResult): void {
+  private handleRestart(revision: number, result: MethodResult, respondNullOnSuccess: boolean = false): void {
     if (revision > 0) {
       globalState.observationIntent = revision
       this.obsOwner = revision
     }
-    const stopStub = new ResultStub("restartStop", () => {
+    globalState.runState = RunState.pending
+    this.obsWanted = true
+    this.obsPaused = false
+    this.obsSettled = false
+    this.obsFailure = null
+    this.obsFailureMessage = null
+    ++this.cardStateRevision
+    this.cardManager.publish('stopping')
+    this.emitObservation()
+    logService('info', `handleRestart: stopping before rebuild (rev=${revision})`)
+
+    let stopCompleted = false
+    const startAfterStop = (stopError: string): void => {
+      if (stopCompleted) return
+      stopCompleted = true
+      if (stopError && stopError.length > 0) {
+        logService('warn', `handleRestart: stop reported error before rebuild: ${stopError}`)
+      }
       globalState.runTime = 0
-      globalState.runState = RunState.stop
+      globalState.runState = RunState.pending
+      this.cardManager.publish('starting')
+      // Re-read the latest synced options after stop completes so rapid updates win.
       const options = globalState.state?.vpnOptions ?? new VpnOptions()
-      const startStub = new ResultStub("restartStart", (runTime: number, error: string) => {
-        globalState.runTime = error ? 0 : runTime
+      const networkSecret = options.easyTier?.networkSecret ?? ''
+      logService('info', `handleRestart: starting with ${summarizeVpnAccess(options)}`)
+      let startCompleted = false
+      const finishStart = (runTime: number, error: string): void => {
+        if (startCompleted) return
+        startCompleted = true
+        const message = sanitizeMessage(error, networkSecret)
+        globalState.runTime = message ? 0 : runTime
         globalState.runState = globalState.runTime !== 0 ? RunState.start : RunState.stop
         this.obsSettled = true
         if (globalState.runTime !== 0) {
@@ -619,27 +698,37 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
           this.obsStartedAt = globalState.runTime
           this.obsFailure = null
           this.obsFailureMessage = null
+          logService('info', `handleRestart: rebuilt TUN ok (runTime=${globalState.runTime})`)
         } else {
           this.obsWanted = false
           this.obsOwner = null
           this.obsActiveOptions = null
           this.obsStartedAt = 0
-          this.obsFailure = error ? 'service' : null
-          this.obsFailureMessage = error || null
+          this.obsFailure = message ? 'service' : null
+          this.obsFailureMessage = message || null
+          logService('error', `handleRestart: rebuild failed: ${message}`)
         }
+        ++this.cardStateRevision
+        this.cardManager.publish(message ? 'failed' : globalState.runTime !== 0 ? 'connected' : 'stopped')
         this.emitObservation()
-        result.success(globalState.runTime !== 0 ? 0 : null)
+        if (respondNullOnSuccess) {
+          if (message) result.error('VPN_START_FAILED', message, null)
+          else result.success(null)
+        } else {
+          result.success(globalState.runTime !== 0 ? 0 : null)
+        }
+      }
+      const startStub = new ResultStub("restartStart", finishStart)
+      this.parent.handleStartService(options, 0, startStub).catch((error: Error) => {
+        finishStart(0, `VPN 重启请求: ${error.message ?? error}`)
       })
-      this.parent.handleStartService(options, 0, startStub).catch(() => {
-        globalState.runState = RunState.stop
-        this.obsOwner = null
-        this.emitObservation()
-        result.success(null)
-      })
+    }
+
+    const stopStub = new ResultStub("restartStop", (_runTime: number, error: string) => {
+      startAfterStop(error)
     })
-    this.parent.handleStopService(stopStub).catch(() => {
-      this.obsOwner = null
-      result.success(null)
+    this.parent.handleStopService(stopStub).catch((error: Error) => {
+      startAfterStop(`${error.message ?? error}`)
     })
   }
 

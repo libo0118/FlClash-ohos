@@ -1,7 +1,7 @@
 import { vpnExtension, VpnExtensionAbility, connection } from '@kit.NetworkKit'
 import { Want } from '@kit.AbilityKit'
 import { rpc } from '@kit.IPCKit'
-import { deviceInfo } from '@kit.BasicServicesKit'
+import { deviceInfo, BusinessError } from '@kit.BasicServicesKit'
 import { util } from '@kit.ArkTS'
 import AbilityConstant from '@ohos.app.ability.AbilityConstant'
 import {
@@ -200,7 +200,9 @@ export default class VpnExtAbility extends VpnExtensionAbility {
       },
     )
     this.networkManager = new NetworkManager()
-    this.ensureCoreListening()
+    if (this.ensureCoreListening() !== null) {
+      this.startNetworkMonitoring()
+    }
   }
 
   onDestroy(): void {
@@ -211,6 +213,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     this.easyTier?.cancel()
     this.enqueue(async () => {
       await this.stopVpn()
+      await this.networkManager?.unsubscribe()
       this.concord.close()
       // concord_listen_stop is irreversible (Slot::Stopped); only invoke on process destroy.
       stopListen()
@@ -309,7 +312,42 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     }
   }
 
-  private toVpnConfig(options: VpnOptions): vpnExtension.VpnConfig {
+  private resolveSelfBundleName(): string {
+    return this.context.applicationInfo?.name || 'com.follow.clash'
+  }
+
+  private startNetworkMonitoring(): void {
+    if (!this.networkManager) return
+    this.networkManager.subscribe((dnsServers: string[], interfaceChanged: boolean) => {
+      this.recordDiagnostic(
+        'VPN',
+        'info',
+        `物理网络 DNS 更新: [${dnsServers.join(', ')}] interfaceChanged=${interfaceChanged}`,
+      )
+      if (this.coreStarted) {
+        this.concord.updateNetwork(dnsServers, interfaceChanged).catch((err: Error) => {
+          this.recordDiagnostic('VPN', 'warning', `推送物理 DNS 失败: ${err?.message ?? err}`)
+        })
+      }
+    }).catch((err: Error) => {
+      this.recordDiagnostic('VPN', 'warning', `订阅物理网络监听失败: ${err?.message ?? err}`)
+    })
+  }
+
+  private async pushLatestPhysicalDns(interfaceChanged: boolean): Promise<void> {
+    if (!this.networkManager || !this.coreStarted) return
+    try {
+      const dnsServers = await this.networkManager.refresh(false)
+      if (dnsServers.length > 0) {
+        this.recordDiagnostic('VPN', 'info', `同步物理 DNS 到 Concord: [${dnsServers.join(', ')}]`)
+        await this.concord.updateNetwork(dnsServers, interfaceChanged)
+      }
+    } catch (err) {
+      this.recordDiagnostic('VPN', 'warning', `刷新物理 DNS 失败: ${(err as Error)?.message ?? err}`)
+    }
+  }
+
+  private toVpnConfig(options: VpnOptions, processProtected: boolean): vpnExtension.VpnConfig {
     // Learned EasyTier routes change after creation; Concord matches them inside the existing TUN.
     const routeAddress: string[] = (options.routes && options.routes.length > 0)
       ? options.routes
@@ -345,22 +383,37 @@ export default class VpnExtAbility extends VpnExtensionAbility {
       isBlocking: !options.allowBypass,
     }
 
+    const selfBundle = this.resolveSelfBundleName()
     const accessControl = options.accessControlProps
+    let accessModeDesc = 'disabled'
     if (accessControl?.enable) {
-      const selfBundle = this.context.applicationInfo.name
       if (accessControl.mode === AccessControlMode.ACCEPT_SELECTED) {
-        const cleaned = sanitizePackageList([...(accessControl.acceptList ?? []), selfBundle])
+        accessModeDesc = 'acceptSelected'
+        // Never add selfBundle into trustedApplications: FlClash outbound sockets must bypass TUN.
+        const cleaned = sanitizePackageList(accessControl.acceptList)
+          .filter((it: string) => it !== selfBundle)
         if (cleaned.length > 0) {
           config.trustedApplications = cleaned
         }
       } else {
-        const cleaned = sanitizePackageList(accessControl.rejectList)
-          .filter((it: string) => it !== selfBundle)
+        accessModeDesc = 'rejectSelected'
+        const cleaned = sanitizePackageList([...(accessControl.rejectList ?? []), selfBundle])
         if (cleaned.length > 0) {
           config.blockedApplications = cleaned
         }
       }
+    } else if (!processProtected) {
+      accessModeDesc = 'fallbackExcludeSelf'
+      config.blockedApplications = [selfBundle]
     }
+
+    const trustedDesc = config.trustedApplications ? config.trustedApplications.join(',') : ''
+    const blockedDesc = config.blockedApplications ? config.blockedApplications.join(',') : ''
+    this.recordDiagnostic(
+      'VPN',
+      'info',
+      `VpnConfig: mode=${accessModeDesc}, mtu=${effectiveMtu}, ipv6=${options.ipv6}, processProtected=${processProtected}, trusted=[${trustedDesc}], blocked=[${blockedDesc}]`,
+    )
 
     return config
   }
@@ -395,7 +448,6 @@ export default class VpnExtAbility extends VpnExtensionAbility {
 
   private async stopVpn(): Promise<void> {
     await this.powerManager?.unsubscribe().catch(() => {})
-    await this.networkManager?.unsubscribe()
     if (this.easyTier) {
       await this.easyTier.stop()
     }
@@ -570,14 +622,24 @@ export default class VpnExtAbility extends VpnExtensionAbility {
         }
 
         if (vpnOptions.enable) {
+          stage = 'VPN 同步物理 DNS'
+          await this.pushLatestPhysicalDns(false)
+
           stage = 'VPN 进程网络保护'
           this.recordDiagnostic('VPN', 'info', stage)
           let processProtected = false
           try {
             await connectionObj.protectProcessNet()
             processProtected = true
-          } catch (_) {
+            this.recordDiagnostic('VPN', 'info', 'protectProcessNet 成功')
+          } catch (err) {
             processProtected = false
+            const bizErr = err as BusinessError
+            this.recordDiagnostic(
+              'VPN',
+              'warning',
+              `protectProcessNet 失败，降级为逐句柄保护: code=${bizErr?.code ?? 'unknown'}, message=${bizErr?.message ?? String(err)}`,
+            )
           }
 
           if (processProtected) {
@@ -596,7 +658,9 @@ export default class VpnExtAbility extends VpnExtensionAbility {
           stage = 'VPN 建立虚拟网卡'
           this.recordDiagnostic('VPN', 'info', stage)
           const effectiveMtu = vpnOptions.mtu > 0 ? vpnOptions.mtu : DEFAULT_OHOS_MTU
-          const fd = await connectionObj.create(this.toVpnConfig(vpnOptions))
+          const vpnConfig = this.toVpnConfig(vpnOptions, processProtected)
+          const fd = await connectionObj.create(vpnConfig)
+          this.recordDiagnostic('VPN', 'info', `VPN 虚拟网卡已创建: fd=${fd}`)
           if (fd < 0) {
             throw new Error(`系统返回无效 TUN fd=${fd}`)
           }
@@ -615,6 +679,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
             vpnOptions.congestionController,
           )
           this.tunStarted = true
+          await this.pushLatestPhysicalDns(false)
 
           if (vpnOptions.easyTier?.enable) {
             stage = 'EasyTier 启动'
@@ -644,12 +709,10 @@ export default class VpnExtAbility extends VpnExtensionAbility {
           return
         }
 
-        stage = 'VPN 订阅网络与电源状态'
+        stage = 'VPN 订阅电源状态'
         this.recordDiagnostic('VPN', 'info', stage)
         await this.powerManager?.subscribe().catch(() => {})
-        await this.networkManager?.subscribe((dnsServers: string[], interfaceChanged: boolean) => {
-          this.concord.updateNetwork(dnsServers, interfaceChanged).catch(() => {})
-        })
+        this.startNetworkMonitoring()
         this.runTime = runTime !== 0 ? runTime : Date.now()
         new VpnCardManager(this.context).publish('connected', false)
         this.recordDiagnostic('VPN', 'info', '启动完成')

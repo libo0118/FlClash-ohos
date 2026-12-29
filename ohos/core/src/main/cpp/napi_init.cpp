@@ -92,9 +92,8 @@ struct ProtectWaiter {
     bool allowed = false;
 };
 
-struct ProtectHolder {
+struct ProtectPromiseHolder {
     std::shared_ptr<ProtectWaiter> waiter;
-    bool resolve_value = true;
 };
 
 void CompleteProtect(const std::shared_ptr<ProtectWaiter> &waiter, bool allowed) {
@@ -112,31 +111,35 @@ void CompleteProtect(const std::shared_ptr<ProtectWaiter> &waiter, bool allowed)
     waiter->cv.notify_one();
 }
 
-void FinalizeProtectHolder(napi_env /*env*/, void *finalize_data, void * /*hint*/) {
-    delete static_cast<ProtectHolder *>(finalize_data);
-}
-
-napi_value OnProtectPromiseSettled(napi_env env, napi_callback_info info) {
+napi_value HandleProtectPromiseSettled(napi_env env, napi_callback_info info, bool is_resolve) {
     size_t argc = 1;
     napi_value args[1] = {nullptr};
     void *raw = nullptr;
     napi_get_cb_info(env, info, &argc, args, nullptr, &raw);
-    auto *holder = static_cast<ProtectHolder *>(raw);
+    auto *holder = static_cast<ProtectPromiseHolder *>(raw);
     if (!holder) {
         return nullptr;
     }
-    bool allowed = holder->resolve_value;
-    if (allowed && argc >= 1 && args[0] != nullptr) {
+    bool allowed = is_resolve;
+    if (is_resolve && argc >= 1 && args[0] != nullptr) {
         napi_valuetype type = napi_undefined;
         if (napi_typeof(env, args[0], &type) == napi_ok && type == napi_boolean) {
             napi_get_value_bool(env, args[0], &allowed);
         }
     }
     CompleteProtect(holder->waiter, allowed);
-    // Release waiter immediately; ProtectHolder itself is freed by FinalizeProtectHolder
-    // so the untaken branch of then(resolve, reject) never leaks.
-    holder->waiter.reset();
+    // A JS Promise settles at most once (either resolve or reject), so deleting the
+    // shared holder here frees both branches without needing napi_add_finalizer on a function.
+    delete holder;
     return nullptr;
+}
+
+napi_value OnProtectPromiseResolved(napi_env env, napi_callback_info info) {
+    return HandleProtectPromiseSettled(env, info, true);
+}
+
+napi_value OnProtectPromiseRejected(napi_env env, napi_callback_info info) {
+    return HandleProtectPromiseSettled(env, info, false);
 }
 
 void ProtectCallJs(napi_env env, napi_value js_cb, void * /*context*/, void *data) {
@@ -182,34 +185,18 @@ void ProtectCallJs(napi_env env, napi_value js_cb, void * /*context*/, void *dat
     if (ret_type == napi_object && napi_is_promise(env, ret, &is_promise) == napi_ok && is_promise) {
         napi_value then_fn = nullptr;
         if (napi_get_named_property(env, ret, "then", &then_fn) == napi_ok) {
-            auto *resolve_holder = new ProtectHolder{waiter, true};
-            auto *reject_holder = new ProtectHolder{waiter, false};
+            auto *holder = new ProtectPromiseHolder{waiter};
             napi_value on_resolve = nullptr;
             napi_value on_reject = nullptr;
-            bool resolve_owned = false;
-            bool reject_owned = false;
-            if (napi_create_function(env, "onProtectResolve", NAPI_AUTO_LENGTH, OnProtectPromiseSettled, resolve_holder, &on_resolve) == napi_ok &&
-                napi_add_finalizer(env, on_resolve, resolve_holder, FinalizeProtectHolder, nullptr, nullptr) == napi_ok) {
-                resolve_owned = true;
-            }
-            if (resolve_owned &&
-                napi_create_function(env, "onProtectReject", NAPI_AUTO_LENGTH, OnProtectPromiseSettled, reject_holder, &on_reject) == napi_ok &&
-                napi_add_finalizer(env, on_reject, reject_holder, FinalizeProtectHolder, nullptr, nullptr) == napi_ok) {
-                reject_owned = true;
-            }
-            if (resolve_owned && reject_owned) {
+            if (napi_create_function(env, "onProtectResolve", NAPI_AUTO_LENGTH, OnProtectPromiseResolved, holder, &on_resolve) == napi_ok &&
+                napi_create_function(env, "onProtectReject", NAPI_AUTO_LENGTH, OnProtectPromiseRejected, holder, &on_reject) == napi_ok) {
                 napi_value then_args[2] = {on_resolve, on_reject};
                 napi_value then_ret = nullptr;
                 if (napi_call_function(env, ret, then_fn, 2, then_args, &then_ret) == napi_ok) {
                     return;
                 }
             }
-            if (!resolve_owned) {
-                delete resolve_holder;
-            }
-            if (!reject_owned) {
-                delete reject_holder;
-            }
+            delete holder;
         }
         CompleteProtect(waiter, false);
         return;

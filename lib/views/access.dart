@@ -211,6 +211,9 @@ class _AccessViewState extends ConsumerState<AccessView>
             accessControlProps: _withSortedList(accessControl),
           ),
         );
+    if (system.isOhos) {
+      unawaited(promptRestartOhosVpnIfRunning(context, ref));
+    }
   }
 
   Future<void> _handlePickFromSystem() async {
@@ -499,7 +502,19 @@ class _AccessViewState extends ConsumerState<AccessView>
                 ),
                 body: Column(
                   children: [
-                    if (showEasyTierWarning) const EasyTierConflictBanner(),
+                    if (system.isOhos)
+                      OhosAccessControlBar(
+                        accessControl: accessControl,
+                        topPadding: context.contentTopPadding,
+                        onToggleEnable: (enable) =>
+                            _update((state) => state.copyWith(enable: enable)),
+                        onModeChanged: (mode) =>
+                            _update((state) => state.copyWith(mode: mode)),
+                        onPickFromSystem: _handlePickFromSystem,
+                        onManualEdit: _handleManualEditPackages,
+                      ),
+                    if (showEasyTierWarning)
+                      const EasyTierConflictBanner(topPadding: 0),
                     Expanded(
                       child: DisabledMask(
                         status: !accessControl.enable,

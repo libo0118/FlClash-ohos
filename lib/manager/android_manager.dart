@@ -51,6 +51,12 @@ class _AndroidContainerState extends ConsumerState<AndroidManager>
     });
     ref.listenManual(sharedStateProvider, (prev, next) {
       if (prev != next) {
+        if (system.isOhos) {
+          final vpnOptionsAsync = ref.read(vpnOptionsProvider);
+          if (vpnOptionsAsync.isLoading || !vpnOptionsAsync.hasValue) {
+            return;
+          }
+        }
         debouncer.call(FunctionTag.saveSharedFile, () async {
           await preferences.saveShareState(ref.read(sharedStateProvider));
         }, duration: const Duration(seconds: 1));

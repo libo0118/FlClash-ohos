@@ -22,3 +22,76 @@ index 0000000..1111111 100644
 +        println!("cargo:rustc-cdylib-link-arg=-Wl,--exclude-libs,ALL");
      }
  }
+diff --git a/bins/ohos/src/platform.rs b/bins/ohos/src/platform.rs
+index 0000000..1111111 100644
+--- a/bins/ohos/src/platform.rs
++++ b/bins/ohos/src/platform.rs
+@@ -62,10 +62,10 @@ impl OhosPlatform {
+ #[async_trait]
+ impl Platform for OhosPlatform {
+     fn protect(&self, socket: RawSocket) -> Protection {
+-        let protected = self
+-            .host
+-            .load_full()
+-            .is_some_and(|host| i32::try_from(socket.0).is_ok_and(|fd| host.protect(fd)));
++        let Some(host) = self.host.load_full() else {
++            return Protection::Deferred;
++        };
++        let protected = i32::try_from(socket.0).is_ok_and(|fd| host.protect(fd));
+         if protected {
+             Protection::Protected
+         } else {
+@@ -117,12 +117,12 @@ mod tests {
+     #[test]
+     fn protect_reaches_the_host_only_while_it_is_set_and_reports_its_answer() {
+         let platform = OhosPlatform::new();
+-        assert_eq!(platform.protect(RawSocket(7)), Protection::Refused);
++        assert_eq!(platform.protect(RawSocket(7)), Protection::Deferred);
+         platform.set_host(Some(host(Some(refuse_nine))));
+         assert_eq!(platform.protect(RawSocket(7)), Protection::Protected);
+         assert_eq!(platform.protect(RawSocket(9)), Protection::Refused);
+         platform.set_host(None);
+-        assert_eq!(platform.protect(RawSocket(7)), Protection::Refused);
++        assert_eq!(platform.protect(RawSocket(7)), Protection::Deferred);
+     }
+ 
+     #[test]
+diff --git a/crates/engine/src/probe/outbound_ip.rs b/crates/engine/src/probe/outbound_ip.rs
+index 0000000..1111111 100644
+--- a/crates/engine/src/probe/outbound_ip.rs
++++ b/crates/engine/src/probe/outbound_ip.rs
+@@ -236,6 +236,12 @@ impl Prober {
+         request.max_body = MAX_BODY;
+         let result = self.run_probe(ctx, request).await?;
+         if result.error.is_some() || result.status != 200 || !mentions_ip(&result.body) {
++            tracing::warn!(
++                "[Probe] outbound_ip {url} failed: status={}, err={:?}, msg={}",
++                result.status,
++                result.error,
++                result.message
++            );
+             return None;
+         }
+         Some(OutboundIpResult {
+diff --git a/crates/group/src/urltest.rs b/crates/group/src/urltest.rs
+index 0000000..1111111 100644
+--- a/crates/group/src/urltest.rs
++++ b/crates/group/src/urltest.rs
+@@ -137,8 +137,15 @@ impl Outbounds {
+                 ProbeResult::Completed { delay, matched },
+                 Outcome::Millis(delay),
+             ),
+-            Ok(Err(_)) if Instant::now() < deadline => (ProbeResult::Failed, Outcome::Failed),
+-            Ok(Err(_)) | Err(_) => (ProbeResult::Failed, Outcome::TimedOut),
++            Ok(Err(err)) if Instant::now() < deadline => {
++                tracing::warn!("[Delay] {} -> {url} failed: {err}", node.name());
++                (ProbeResult::Failed, Outcome::Failed)
++            }
++            Ok(Err(err)) => {
++                tracing::warn!("[Delay] {} -> {url} timed out: {err}", node.name());
++                (ProbeResult::Failed, Outcome::TimedOut)
++            }
++            Err(_) => (ProbeResult::Failed, Outcome::TimedOut),
+         };
+         let events = &self.shared.events;
+         let event = events.enabled().then(|| {

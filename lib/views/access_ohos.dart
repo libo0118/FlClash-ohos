@@ -1,4 +1,5 @@
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -141,21 +142,161 @@ Future<({int imported, int invalidCount})?> importPackagesFromClipboard(
       defined.putIfAbsent(bundleName, () => bundleName);
     }
     ref.read(definedPackagesProvider.notifier).value = defined;
+    ref.read(accessControlStateProvider.notifier).update((state) {
+      final merged = Set<String>.from(state.currentList)..addAll(parsed.valid);
+      return state.copyWithNewList(merged.toList());
+    });
+  } else {
+    ref
+        .read(accessControlStateProvider.notifier)
+        .update((state) => state.copyWithNewList(parsed.valid));
   }
-  ref
-      .read(accessControlStateProvider.notifier)
-      .update((state) => state.copyWithNewList(parsed.valid));
   return (imported: parsed.valid.length, invalidCount: parsed.invalidCount);
 }
 
+Future<void> promptRestartOhosVpnIfRunning(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  if (!system.isOhos) {
+    return;
+  }
+  final running = await ref.read(ohosVpnRunningProvider.future);
+  if (!running || !context.mounted) {
+    return;
+  }
+  final freshOptions = await ref.read(vpnOptionsProvider.future);
+  if (!context.mounted) {
+    return;
+  }
+  final appLocalizations = context.appLocalizations;
+  final shouldRestart = await dialogs.showMessage(
+    context: context,
+    title: appLocalizations.restart,
+    message: TextSpan(text: appLocalizations.vpnConfigChangeDetected),
+    confirmText: appLocalizations.restart,
+    cancelText: appLocalizations.cancel,
+  );
+  if (shouldRestart != true || !context.mounted) {
+    return;
+  }
+  final setup = ref.read(setupActionProvider.notifier);
+  final observedRun = ref.read(androidServiceViewProvider).last?.run;
+  if (observedRun != null) {
+    await setup.restartVpn((options: freshOptions.effective, id: observedRun));
+    return;
+  }
+  await setup.setRunning(false);
+  await setup.setRunning(true);
+}
+
+class OhosAccessControlBar extends StatelessWidget {
+  const OhosAccessControlBar({
+    super.key,
+    required this.accessControl,
+    required this.topPadding,
+    required this.onToggleEnable,
+    required this.onModeChanged,
+    required this.onPickFromSystem,
+    required this.onManualEdit,
+  });
+
+  final AccessControlProps accessControl;
+  final double topPadding;
+  final ValueChanged<bool> onToggleEnable;
+  final ValueChanged<AccessControlMode> onModeChanged;
+  final VoidCallback onPickFromSystem;
+  final VoidCallback onManualEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.appLocalizations;
+    final colorScheme = context.colorScheme;
+    final isWhitelist = accessControl.mode == AccessControlMode.acceptSelected;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, topPadding, 16, 8),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: colorScheme.surfaceContainerLow,
+          shape: AppShape.all(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            spacing: 8,
+            children: [
+              Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: TonalButton(
+                      size: TonalButtonSize.compact,
+                      label: l10n.whitelistMode,
+                      onPressed: isWhitelist
+                          ? null
+                          : () => onModeChanged(AccessControlMode.acceptSelected),
+                    ),
+                  ),
+                  Expanded(
+                    child: TonalButton(
+                      size: TonalButtonSize.compact,
+                      label: l10n.blacklistMode,
+                      onPressed: !isWhitelist
+                          ? null
+                          : () => onModeChanged(AccessControlMode.rejectSelected),
+                    ),
+                  ),
+                  TonalButton(
+                    size: TonalButtonSize.compact,
+                    label: accessControl.enable ? l10n.turnOff : l10n.turnOn,
+                    onPressed: () => onToggleEnable(!accessControl.enable),
+                  ),
+                ],
+              ),
+              Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: TonalButton(
+                      size: TonalButtonSize.compact,
+                      glyph: AppGlyphs.appsList,
+                      label: l10n.pickAppsFromSystem,
+                      onPressed: onPickFromSystem,
+                    ),
+                  ),
+                  Expanded(
+                    child: TonalButton(
+                      size: TonalButtonSize.compact,
+                      glyph: AppGlyphs.edit,
+                      label: l10n.manualEditPackages,
+                      onPressed: onManualEdit,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class EasyTierConflictBanner extends StatelessWidget {
-  const EasyTierConflictBanner({super.key});
+  const EasyTierConflictBanner({super.key, this.topPadding});
+
+  final double? topPadding;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, context.contentTopPadding, 16, 8),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        topPadding ?? context.contentTopPadding,
+        16,
+        8,
+      ),
       child: DecoratedBox(
         decoration: ShapeDecoration(
           color: colorScheme.errorContainer.opacity60,
