@@ -3,6 +3,14 @@ import { BusinessError } from '@kit.BasicServicesKit'
 import { util } from '@kit.ArkTS'
 import easyTier from 'easytier-ohrs'
 import { EasyTierProps } from '../models/State'
+import {
+  EasyTierManagerLike,
+  EasyTierPeerSnapshot,
+  EasyTierPeerStatus,
+  EasyTierRouteSnapshot,
+  EasyTierRouteStatus,
+  EasyTierStartOptions,
+} from '../models/EasyTierTypes'
 
 const INSTANCE_ID = '9d9ccb7f-71e5-4cb8-9fb1-a18d0845d6a0'
 const SOCKS_PORT = 17890
@@ -19,39 +27,9 @@ const POLL_INTERVAL_TELEMETRY_MS = 3000
 const POLL_INTERVAL_BACKGROUND_MS = 30000
 const POLL_INTERVAL_SCREEN_OFF_MS = 60000
 
-export type EasyTierRouteStatus = 'starting' | 'ready' | 'stopped'
-export type EasyTierPeerStatus = EasyTierRouteStatus | 'unavailable'
-
-export interface EasyTierStartOptions {
-  processProtected?: boolean
-  logsEnabled?: boolean
-}
-
-export interface EasyTierPeerSnapshot {
-  peerId: string
-  hostname: string
-  ipv4: string | null
-  connectionType: 'direct' | 'relay'
-  latencyMs: number | null
-  protocols: string[]
-  connections: string[]
-}
-
 interface EasyTierPeerTelemetry {
   virtualIpv4: string | null
   peers: EasyTierPeerSnapshot[]
-}
-
-export interface EasyTierRouteSnapshot {
-  sessionId: string
-  configTag: string
-  revision: number
-  status: EasyTierRouteStatus
-  cidrs: string[]
-  peerStatus: EasyTierPeerStatus
-  virtualIpv4: string | null
-  peers: EasyTierPeerSnapshot[]
-  capturedAt: number
 }
 
 export function sanitizeStartupMessage(message: string, networkSecret: string): string {
@@ -126,7 +104,7 @@ interface RuntimeState {
   instances: RuntimeInstance[]
 }
 
-export default class EasyTierManager {
+export default class EasyTierManager implements EasyTierManagerLike {
   private active: boolean = false
   private nativeStarted: boolean = false
   private processProtected: boolean = false
@@ -701,4 +679,13 @@ export default class EasyTierManager {
     }
     throw this.failure ?? new Error('EasyTier 启动已取消')
   }
+}
+
+export function createEasyTierManager(
+  dataDir: string,
+  onFatalExit: () => void,
+  onDiagnostic: (level: string, message: string) => void,
+  onRoutesChanged: (snapshot: EasyTierRouteSnapshot) => void,
+): EasyTierManagerLike {
+  return new EasyTierManager(dataDir, onFatalExit, onDiagnostic, onRoutesChanged)
 }

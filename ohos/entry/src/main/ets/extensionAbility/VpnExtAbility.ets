@@ -11,7 +11,12 @@ import {
   setPlatformHost,
   adoptTunFd,
 } from 'core'
-import { AccessControlMode, EasyTierProps, State, VpnOptions } from '../models/State'
+import { AccessControlMode, State, VpnOptions } from '../models/State'
+import {
+  EasyTierManagerLike,
+  EasyTierRouteSnapshot,
+  EasyTierStartOptions,
+} from '../models/EasyTierTypes'
 import { ChunkedSender, ChunkedReader } from '../utils/Rpc'
 import ConcordLocalClient from '../utils/ConcordLocalClient'
 import PowerManager from '../managers/PowerManager'
@@ -47,33 +52,6 @@ interface DiagnosticMessage {
   arguments: DiagnosticEvent
 }
 
-interface EasyTierStartOptions {
-  processProtected?: boolean
-  logsEnabled?: boolean
-}
-
-interface EasyTierPeerInfo {
-  peerId: string
-  hostname: string
-  ipv4: string | null
-  connectionType: string
-  latencyMs: number | null
-  protocols: string[]
-  connections: string[]
-}
-
-interface EasyTierRouteSnapshot {
-  sessionId: string
-  configTag: string
-  revision: number
-  status: string
-  cidrs: string[]
-  peerStatus: string
-  virtualIpv4: string | null
-  peers: EasyTierPeerInfo[]
-  capturedAt: number
-}
-
 interface EasyTierRouteEvent {
   type: string
   data: EasyTierRouteSnapshot
@@ -82,20 +60,6 @@ interface EasyTierRouteEvent {
 interface EasyTierRouteMessage {
   method: string
   arguments: EasyTierRouteEvent
-}
-
-interface EasyTierManagerLike {
-  start(
-    props: EasyTierProps,
-    connection: vpnExtension.VpnConnection,
-    configTag?: string,
-    options?: EasyTierStartOptions,
-  ): Promise<void>
-  stop(): Promise<void>
-  cancel(): void
-  setTelemetryActive(active: boolean): void
-  setScreenOn(on: boolean): void
-  setLogsEnabled?(enabled: boolean): void
 }
 
 interface SyncedSharedState {
@@ -305,8 +269,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     }
     // Dynamically import EasyTierManager so libeasytier_ohrs.so is never loaded when disabled.
     const module = await import('../managers/EasyTierManager')
-    const EasyTierCtor = module.default
-    const instance: EasyTierManagerLike = new EasyTierCtor(
+    const instance: EasyTierManagerLike = module.createEasyTierManager(
       `${this.context.filesDir}/easytier`,
       () => {
         ++this.startGeneration
@@ -323,6 +286,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     )
     instance.setTelemetryActive(this.telemetryActive)
     instance.setScreenOn(this.screenOn)
+    instance.setLogsEnabled(this.logsEnabled)
     this.easyTier = instance
     return instance
   }
@@ -574,7 +538,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
       const parsed = JSON.parse(raw) as SyncedSharedState
       if (typeof parsed.openLogs === 'boolean') {
         this.logsEnabled = parsed.openLogs
-        this.easyTier?.setLogsEnabled?.(this.logsEnabled)
+        this.easyTier?.setLogsEnabled(this.logsEnabled)
       }
       if (typeof parsed.currentProfileName === 'string' && parsed.currentProfileName.length > 0) {
         const easyTierEnabled = parsed.vpnOptions?.easyTier?.enable === true
@@ -656,11 +620,15 @@ export default class VpnExtAbility extends VpnExtensionAbility {
             stage = 'EasyTier 启动'
             this.recordDiagnostic('VPN', 'info', stage)
             const easyTier = await this.ensureEasyTier()
+            const startOptions: EasyTierStartOptions = {
+              processProtected,
+              logsEnabled: this.logsEnabled,
+            }
             await easyTier.start(
               vpnOptions.easyTier,
               connectionObj,
               vpnOptions.easyTierRouteConfigTag ?? '',
-              { processProtected, logsEnabled: this.logsEnabled },
+              startOptions,
             )
           }
 
