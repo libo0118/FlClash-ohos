@@ -7,8 +7,7 @@
   "author": "",
   "license": "",
   "dependencies": {
-    "core": "file:../core",
-    "easytier-ohrs": "file:./libs/easytier-ohrs.har"
+    "core": "file:../core"
   },
 }
 

@@ -87,13 +87,8 @@ class Service {
 
   final ObserverList<ServiceListener> _listeners =
       ObserverList<ServiceListener>();
-  final StreamController<Map<String, dynamic>> _easyTierRoutesController =
-      StreamController<Map<String, dynamic>>.broadcast();
   final StreamController<Map<String, dynamic>> _nativeLogsController =
       StreamController<Map<String, dynamic>>.broadcast();
-
-  Stream<Map<String, dynamic>> get easyTierRoutesStream =>
-      _easyTierRoutesController.stream;
 
   Stream<Map<String, dynamic>> get nativeLogsStream =>
       _nativeLogsController.stream;
@@ -194,12 +189,6 @@ class Service {
             await listener.onVpnCardAction(call.arguments == true);
           }
           break;
-        case 'easyTierRoutes':
-          final payload = _decodeDynamicMap(call.arguments);
-          if (payload != null) {
-            _easyTierRoutesController.add(payload);
-          }
-          break;
         case 'nativeLog':
           final payload = _decodeDynamicMap(call.arguments);
           if (payload != null) {
@@ -291,13 +280,6 @@ class Service {
       return null;
     }
     return {'socketPath': socketPath, 'token': token};
-  }
-
-  Future<void> setEasyTierTelemetryActive(bool active) async {
-    if (!system.isOhos) {
-      return;
-    }
-    await methodChannel.invokeMethod<void>('setTelemetryActive', active);
   }
 
   Future<void> setVpnCardReady(bool ready) async {

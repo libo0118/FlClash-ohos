@@ -1,4 +1,6 @@
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/easytier.dart';
+import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/config/easytier.dart';
@@ -27,16 +29,37 @@ class EasyTierDetailsPage extends ConsumerStatefulWidget {
 }
 
 class _EasyTierDetailsPageState extends ConsumerState<EasyTierDetailsPage> {
-  @override
-  void initState() {
-    super.initState();
-    ref.read(easyTierRoutesProvider.notifier).acquireTelemetry();
-  }
+  bool _testing = false;
+  String? _testSummary;
 
-  @override
-  void dispose() {
-    ref.read(easyTierRoutesProvider.notifier).releaseTelemetry();
-    super.dispose();
+  Future<void> _testOutbound() async {
+    if (_testing) return;
+    final l10n = context.appLocalizations;
+    setState(() {
+      _testing = true;
+      _testSummary = l10n.testingDelay;
+    });
+    try {
+      final url = ref.read(patchClashConfigProvider).testUrl;
+      final timeout = ref.read(appSettingProvider).delayTestTimeout;
+      final result = await ref
+          .read(coreHandlerProvider)
+          .api
+          .testDelay(easyTierProxyName, url: url, timeout: timeout);
+      if (!mounted) return;
+      final value = result.value;
+      setState(() {
+        _testSummary = value > 0 ? '$value ms' : l10n.delayFailed;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      final secret = ref.read(appSettingProvider).easyTier.networkSecret;
+      setState(() {
+        _testSummary = redactEasyTierSecret(error.toString(), secret);
+      });
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
   }
 
   @override
@@ -45,6 +68,7 @@ class _EasyTierDetailsPageState extends ConsumerState<EasyTierDetailsPage> {
       appSettingProvider.select((state) => state.easyTier),
     );
     final vpn = ref.watch(ohosVpnRunningProvider);
+    final vpnRunning = vpn.isLoading || vpn.hasError ? null : vpn.value;
     return Scaffold(
       title: 'EasyTier',
       iconActions: [
@@ -65,10 +89,13 @@ class _EasyTierDetailsPageState extends ConsumerState<EasyTierDetailsPage> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1000),
               child: EasyTierDetailsBody(
-                state: ref.watch(easyTierRoutesProvider),
-                networkName: props.networkName,
-                enabled: props.enable,
-                vpnRunning: vpn.isLoading || vpn.hasError ? null : vpn.value,
+                props: props,
+                vpnRunning: vpnRunning,
+                testing: _testing,
+                testSummary: _testSummary,
+                onTest: props.enable && vpnRunning == true
+                    ? _testOutbound
+                    : null,
               ),
             ),
           ),
@@ -79,249 +106,169 @@ class _EasyTierDetailsPageState extends ConsumerState<EasyTierDetailsPage> {
 }
 
 class EasyTierDetailsBody extends StatelessWidget {
-  final EasyTierRoutesState state;
-  final String networkName;
-  final bool enabled;
+  final EasyTierProps props;
   final bool? vpnRunning;
+  final bool testing;
+  final String? testSummary;
+  final VoidCallback? onTest;
 
   const EasyTierDetailsBody({
     super.key,
-    required this.state,
-    required this.networkName,
-    required this.enabled,
+    required this.props,
     this.vpnRunning,
+    this.testing = false,
+    this.testSummary,
+    this.onTest,
   });
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.appLocalizations;
-    final status = state.peerStatus;
-    final live = enabled && status == 'ready';
-    final showData = enabled && status != 'stopped' && status != 'starting';
-    final peers = showData ? state.peers : const <EasyTierPeer>[];
-    final message = !enabled
-        ? l10n.easyTierPeersDisabledHint
-        : switch (status) {
-            'starting' => l10n.easyTierPeersStartingHint,
-            'stale' => l10n.easyTierPeersStaleHint,
-            'unavailable' => l10n.easyTierPeersUnavailableHint,
-            'ready' => peers.isEmpty ? l10n.easyTierPeersEmpty : null,
-            'stopped' => l10n.easyTierPeersStoppedHint,
-            _ => l10n.easyTierPeersUnavailableHint,
+    final zone = normalizeEasyTierZone(props.tldDnsZone);
+    final status = !props.enable
+        ? 'disabled'
+        : switch (vpnRunning) {
+            true => 'ready',
+            false => 'stopped',
+            null => 'unknown',
           };
-    final secondaryStyle = AppTextStyle.subheadline
-        .of(context)
-        .copyWith(color: context.colorScheme.onSurfaceVariant);
+    final live = props.enable && vpnRunning == true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Card(
-          radius: AppCorner.xl,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(l10n.easyTierNetworkName, style: secondaryStyle),
-                const SizedBox(height: 4),
-                SelectableText(
-                  networkName.isNotEmpty ? networkName : 'EasyTier',
-                  style: AppTextStyle.title3.of(context, emphasized: true),
+        _buildStatusCard(context, zone: zone, status: status, live: live),
+        const SizedBox(height: 16),
+        _buildConfigCard(context, zone: zone),
+        if (props.enable) ...[
+          const SizedBox(height: 16),
+          generateSection(
+            items: [
+              ListItem(
+                title: Text(l10n.delayTest),
+                subtitle: Text(
+                  testSummary ??
+                      (live ? easyTierProxyName : l10n.easyTierPeersStoppedHint),
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    GlyphIcon(
-                      live ? AppGlyphs.check : AppGlyphs.info,
-                      size: 18,
-                      color: live
-                          ? context.colorScheme.success
-                          : context.colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        enabled
-                            ? easyTierStatusText(context, status)
-                            : l10n.easyTierDashboardDisabled,
-                        style: secondaryStyle,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'VPN · ${switch (vpnRunning) {
-                    true => l10n.connected,
-                    false => l10n.disconnected,
-                    null => l10n.unknown,
-                  }}',
-                  style: secondaryStyle,
-                ),
-                if (showData && state.virtualIpv4 != null) ...[
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Divider(height: 1),
-                  ),
-                  Text(l10n.easyTierLocalIpv4, style: secondaryStyle),
-                  const SizedBox(height: 4),
-                  SelectableText(
-                    state.virtualIpv4!,
-                    style: AppTextStyle.title3
-                        .of(context)
-                        .copyWith(
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                  ),
-                ],
-                if (message != null) ...[
-                  const SizedBox(height: 12),
-                  Text(message, style: secondaryStyle),
-                ],
-              ],
-            ),
-          ),
-        ),
-        if (showData) ...[
-          const SizedBox(height: 20),
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 12),
-            child: Text(
-              l10n.easyTierPeerCount(peers.length),
-              style: AppTextStyle.headline.of(context),
-            ),
-          ),
-          if (peers.isNotEmpty)
-            LayoutBuilder(
-              builder: (context, constraints) => Wrap(
-                spacing: 14,
-                runSpacing: 14,
-                children: [
-                  for (final peer in peers)
-                    SizedBox(
-                      width: constraints.maxWidth >= 720
-                          ? (constraints.maxWidth - 14) / 2
-                          : constraints.maxWidth,
-                      child: _EasyTierPeerCard(peer: peer, live: live),
-                    ),
-                ],
+                trailing: testing
+                    ? const ActivityIndicator(size: 18)
+                    : const GlyphIcon(AppGlyphs.speed, size: 18),
+                onTap: onTest,
               ),
-            ),
+            ],
+          ),
         ],
       ],
     );
   }
-}
 
-class _EasyTierPeerCard extends StatelessWidget {
-  final EasyTierPeer peer;
-  final bool live;
-
-  const _EasyTierPeerCard({required this.peer, required this.live});
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildStatusCard(
+    BuildContext context, {
+    required String zone,
+    required String status,
+    required bool live,
+  }) {
     final l10n = context.appLocalizations;
-    final direct = peer.connectionType == 'direct';
-    final delay = live && direct ? peer.latencyMs : null;
-    final delayText = delay != null && delay.isFinite && delay >= 0
-        ? '${delay.toStringAsFixed(delay < 10 ? 1 : 0)} ms'
-        : '—';
     final secondaryStyle = AppTextStyle.subheadline
         .of(context)
         .copyWith(color: context.colorScheme.onSurfaceVariant);
     return Card(
-      key: ValueKey('easytier-peer-${peer.peerId}'),
       radius: AppCorner.xl,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: SelectableText(
-                    peer.hostname.isNotEmpty
-                        ? peer.hostname
-                        : l10n.easyTierPeerUnnamed(peer.peerId),
-                    style: AppTextStyle.headline.of(context),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(l10n.delay, style: AppTextStyle.caption1.of(context)),
-                    const SizedBox(height: 4),
-                    Text(
-                      delayText,
-                      style: AppTextStyle.headline
-                          .of(context)
-                          .copyWith(
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+            Text(l10n.easyTierNetworkName, style: secondaryStyle),
             const SizedBox(height: 4),
             SelectableText(
-              peer.ipv4 ?? l10n.easyTierPeerNoIpv4,
-              style: secondaryStyle.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+              props.networkName.isNotEmpty ? props.networkName : 'EasyTier',
+              style: AppTextStyle.title3.of(context, emphasized: true),
             ),
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 12,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
+            Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: ShapeDecoration(
-                    color: context.raisedSurfaceLevel.colorOf(
-                      context.colorScheme,
-                    ),
-                    shape: AppShape.full,
-                  ),
+                GlyphIcon(
+                  live ? AppGlyphs.check : AppGlyphs.info,
+                  size: 18,
+                  color: live
+                      ? context.colorScheme.success
+                      : context.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
                   child: Text(
-                    switch (peer.connectionType) {
-                      'direct' => l10n.easyTierPeerDirect,
-                      'relay' => l10n.easyTierPeerRelay,
-                      _ => l10n.unknown,
-                    },
-                    style: AppTextStyle.caption1
-                        .of(context)
-                        .copyWith(color: context.colorScheme.onSurfaceVariant),
+                    props.enable
+                        ? easyTierStatusText(context, status)
+                        : l10n.easyTierDashboardDisabled,
+                    style: secondaryStyle,
                   ),
                 ),
-                if (live && direct && peer.protocols.isNotEmpty)
-                  Text(peer.protocols.join(' / '), style: secondaryStyle),
               ],
             ),
-            if (live && direct && peer.connections.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text(
-                l10n.easyTierConnectionAddresses,
-                style: AppTextStyle.caption1.of(context),
-              ),
-              const SizedBox(height: 4),
-              for (final address in peer.connections)
-                SelectableText(
-                  address,
-                  style: AppTextStyle.caption1.of(context),
-                ),
-            ],
+            const SizedBox(height: 8),
+            Text(
+              'VPN · ${switch (vpnRunning) {
+                true => l10n.connected,
+                false => l10n.disconnected,
+                null => l10n.unknown,
+              }}',
+              style: secondaryStyle,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              props.enable
+                  ? 'Concord native · *.$zone'
+                  : l10n.easyTierPeersDisabledHint,
+              style: secondaryStyle,
+            ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildConfigCard(BuildContext context, {required String zone}) {
+    final l10n = context.appLocalizations;
+    return generateSection(
+      items: [
+        ListItem(
+          title: Text(l10n.domain),
+          subtitle: SelectableText('*.$zone'),
+        ),
+        ListItem(
+          title: Text(l10n.hostname),
+          subtitle: SelectableText(
+            props.hostname.trim().isNotEmpty
+                ? props.hostname.trim()
+                : 'FlClash-ohos',
+          ),
+        ),
+        ListItem(
+          title: const Text('IPv4'),
+          subtitle: SelectableText(
+            props.ipv4.trim().isNotEmpty ? props.ipv4.trim() : 'DHCP',
+          ),
+        ),
+        if (props.dialerProxy.trim().isNotEmpty)
+          ListItem(
+            title: Text(l10n.dialerProxy),
+            subtitle: SelectableText(props.dialerProxy.trim()),
+          ),
+        ListItem(
+          title: Text(l10n.easyTierPeerUrls),
+          subtitle: SelectableText(
+            props.peerUrls.isEmpty ? l10n.none : props.peerUrls.join('\n'),
+          ),
+        ),
+        ListItem(
+          title: Text(l10n.easyTierCidrs),
+          subtitle: SelectableText(
+            props.cidrs.isEmpty
+                ? l10n.easyTierRoutesEmpty
+                : props.cidrs.join('\n'),
+          ),
+        ),
+      ],
     );
   }
 }

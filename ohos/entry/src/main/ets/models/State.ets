@@ -13,15 +13,6 @@ export class AccessControlProps {
   }
 }
 
-export class EasyTierProps {
-  enable: boolean = false
-  ipv6: boolean = false
-  networkName: string = ''
-  networkSecret: string = ''
-  peerUrls: string[] = []
-  cidrs: string[] = []
-}
-
 export class VpnOptions {
   enable: boolean = false
   port: number = 0
@@ -38,8 +29,7 @@ export class VpnOptions {
   inet6Address: string = ''
   mtu: number = 1400
   congestionController: string = ''
-  easyTier: EasyTierProps = new EasyTierProps()
-  easyTierRouteConfigTag: string = ''
+  easyTierEnabled: boolean = false
 
   constructor() {
   }

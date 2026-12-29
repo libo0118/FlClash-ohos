@@ -379,6 +379,14 @@ abstract class EasyTierProps with _$EasyTierProps {
     @Default('') String networkSecret,
     @Default([]) List<String> peerUrls,
     @Default([]) List<String> cidrs,
+    @Default('') String hostname,
+    @Default('') String ipv4,
+    @Default('') String dialerProxy,
+    @Default('et.net') String tldDnsZone,
+    @Default(false) bool latencyFirst,
+    @Default(false) bool disableP2p,
+    @Default(false) bool privateMode,
+    @Default([]) List<String> exitNodes,
   }) = _EasyTierProps;
 
   factory EasyTierProps.fromJson(Map<String, Object?> json) =>

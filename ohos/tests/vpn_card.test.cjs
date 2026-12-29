@@ -99,11 +99,14 @@ async function main() {
   assert.equal(updates.length, 2)
   assert.ok(updates.every(({ data }) => data.vpnStatus === 'connected' && data.controlReady && data.profileName === 'My profile' && data.easyTierEnabled))
   assert.ok(![...files.values()].join('').includes('networkSecret'))
-  assert.equal(updates.at(-1).data.easyTierStatus, 'unknown', 'enabled is not proof of overlay connectivity')
+  assert.equal(updates.at(-1).data.easyTierStatus, 'ready', 'native EasyTier derives ready from connected + easyTierEnabled')
   manager.publish('starting')
+  assert.equal(updates.at(-1).data.easyTierStatus, 'starting')
+  manager.publish('failed')
+  assert.equal(updates.at(-1).data.easyTierStatus, 'unavailable')
   manager.setEasyTierStatus('ready')
-  assert.equal(updates.at(-1).data.easyTierStatus, 'ready', 'a real route/peer snapshot can become ready during startup')
-  assert.equal(updates.at(-1).data.vpnStatus, 'starting', 'overlay readiness does not complete VPN startup')
+  assert.equal(updates.at(-1).data.easyTierStatus, 'ready', 'explicit overlay override can become ready')
+  assert.equal(updates.at(-1).data.vpnStatus, 'failed', 'overlay readiness does not alter VPN status')
   manager.setEasyTierStatus('unavailable')
   assert.equal(updates.at(-1).data.easyTierStatus, 'unavailable')
   manager.publish('stopped')
@@ -139,7 +142,6 @@ async function main() {
   entry.handleInit = async () => {}
   entry.handleInitCore = async () => JSON.stringify({ socketPath: '/private/files/concord.sock', token: 'a'.repeat(64) })
   entry.setOnDisconnected = () => {}
-  entry.handleSetTelemetryActive = async () => {}
   entry.handleSetScreenState = async () => {}
   const plugin = new subject.ServicePlugin(entry)
   plugin.onAttachedToEngine({ getBinaryMessenger() {} })

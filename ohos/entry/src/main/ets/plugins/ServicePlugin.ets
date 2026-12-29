@@ -41,12 +41,8 @@ function summarizeVpnAccess(options: VpnOptions | null | undefined): string {
   return `enable=${options.enable} acEnable=${ac.enable} mode=${ac.mode} accept=${allowLen} reject=${denyLen} mtu=${options.mtu}`
 }
 
-function sanitizeMessage(message: string, secret: string): string {
-  let out = message ?? ''
-  if (secret && secret.length > 0) {
-    out = out.split(secret).join('***')
-  }
-  return out.slice(0, 2400)
+function clampMessage(message: string): string {
+  return (message ?? '').slice(0, 2400)
 }
 
 interface NativeLogPayload {
@@ -161,11 +157,6 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
         break
       case "syncState":
         this.handleSyncState(call, result)
-        break
-      case "setTelemetryActive":
-        this.parent.handleSetTelemetryActive(call.args === true).finally(() => {
-          result.success(null)
-        })
         break
       case "restore":
         this.handleRestore(rev ?? 0, result)
@@ -347,10 +338,6 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       const parsed = JSON.parse(raw) as EventEnvelope
       const inner = parsed.arguments ?? parsed
       const type = inner.type ?? ''
-      if (type === 'easyTierRoutes') {
-        this.channel?.invokeMethod('easyTierRoutes', JSON.stringify(inner.data ?? parsed))
-        return
-      }
       if (type === 'nativeLog' || type === 'log') {
         this.channel?.invokeMethod('nativeLog', JSON.stringify(inner.data ?? parsed))
         return
@@ -480,7 +467,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
     globalState.state = parsed
     logService('info', `syncState: ${summarizeVpnAccess(parsed.vpnOptions)}`)
     const profileName = parsed.currentProfileName ?? 'FlClash'
-    const easyTierEnable = parsed.vpnOptions?.easyTier?.enable ?? false
+    const easyTierEnable = parsed.vpnOptions?.easyTierEnabled === true
     if (this.lastCardProfile !== profileName || this.lastCardEasyTier !== easyTierEnable) {
       this.lastCardProfile = profileName
       this.lastCardEasyTier = easyTierEnable
@@ -503,7 +490,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
         this.obsActiveOptions.mtu !== next.mtu ||
         this.obsActiveOptions.allowBypass !== next.allowBypass ||
         this.obsActiveOptions.dnsHijacking !== next.dnsHijacking ||
-        JSON.stringify(this.obsActiveOptions.easyTier) !== JSON.stringify(next.easyTier)
+        (this.obsActiveOptions.easyTierEnabled === true) !== (next.easyTierEnabled === true)
     } catch (_) {
       return true
     }
@@ -559,12 +546,11 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       this.emitObservation()
       const options = latestOptions
       logService('info', `handleStart: ${summarizeVpnAccess(options)}`)
-      const networkSecret = options.easyTier?.networkSecret ?? ''
       let completed = false
       const finish = (runTime: number, error: string): void => {
         if (completed) return
         completed = true
-        const message = sanitizeMessage(error, networkSecret)
+        const message = clampMessage(error)
         globalState.runTime = message ? 0 : runTime
         globalState.runState = globalState.runTime !== 0 ? RunState.start : RunState.stop
         this.obsSettled = true
@@ -612,12 +598,11 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       ++this.cardStateRevision
       this.cardManager.publish('stopping')
       this.emitObservation()
-      const networkSecret = globalState.state?.vpnOptions?.easyTier?.networkSecret ?? ''
       let completed = false
       const finish = (runTime: number, error: string): void => {
         if (completed) return
         completed = true
-        const message = sanitizeMessage(error, networkSecret)
+        const message = clampMessage(error)
         globalState.runTime = runTime
         globalState.runState = runTime !== 0 ? RunState.start : RunState.stop
         this.obsSettled = true
@@ -681,13 +666,12 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       this.cardManager.publish('starting')
       // Re-read the latest synced options after stop completes so rapid updates win.
       const options = globalState.state?.vpnOptions ?? new VpnOptions()
-      const networkSecret = options.easyTier?.networkSecret ?? ''
       logService('info', `handleRestart: starting with ${summarizeVpnAccess(options)}`)
       let startCompleted = false
       const finishStart = (runTime: number, error: string): void => {
         if (startCompleted) return
         startCompleted = true
-        const message = sanitizeMessage(error, networkSecret)
+        const message = clampMessage(error)
         globalState.runTime = message ? 0 : runTime
         globalState.runState = globalState.runTime !== 0 ? RunState.start : RunState.stop
         this.obsSettled = true

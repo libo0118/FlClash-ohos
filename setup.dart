@@ -156,8 +156,8 @@ List<String> packagesNotBuildingAssets(
   if (document is! Map) return const [];
   final defines = (document['hooks'] as Map?)?['user_defines'];
   if (defines is! Map) return const [];
-  // OHOS builds Concord (libconcord.so) and EasyTier (easytier-ohrs.har) separately
-  // in CI/hvigor and disables the desktop setup/native build hooks.
+  // OHOS builds Concord (libconcord.so) and native EasyTier (libconcord_easytier.so)
+  // separately in CI/hvigor and disables the desktop setup/native build hooks.
   return [
     for (final MapEntry(:key, :value) in defines.entries)
       if (value is Map &&
@@ -280,18 +280,19 @@ Future<int> packageOhos(
     }
   }
 
-  // Verify prebuilt Concord core and EasyTier HAR before invoking flutter build.
+  // Verify prebuilt Concord core and native EasyTier library before invoking flutter build.
   final requiredArtifacts = [
     p.join(rootDir, 'ohos/core/libs/arm64-v8a/libconcord.so'),
-    p.join(rootDir, 'ohos/entry/libs/easytier-ohrs.har'),
+    p.join(rootDir, 'ohos/core/libs/arm64-v8a/libconcord_easytier.so'),
   ];
   for (final artifact in requiredArtifacts) {
     final f = File(artifact);
     if (!await f.exists() || await f.length() == 0) {
       stderr.writeln(
         'Missing or empty required OHOS native artifact: $artifact\n'
-        'Build libconcord.so via tool/ohos/build_concord.sh and place '
-        'easytier-ohrs.har in ohos/entry/libs/ before packaging.',
+        'Build libconcord.so via tool/ohos/build_concord.sh and '
+        'libconcord_easytier.so via tool/ohos/build_concord_easytier.sh '
+        'before packaging.',
       );
       return 1;
     }

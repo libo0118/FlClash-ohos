@@ -290,24 +290,6 @@ export default class EntryAbility extends FlutterAbility {
     })
   }
 
-  handleSetTelemetryActive(active: boolean): Promise<void> {
-    if (!this.connecting) {
-      return Promise.resolve()
-    }
-    return this.ensureConnected().then((remote: rpc.RemoteObject) => {
-      const options = new rpc.MessageOption()
-      const send = rpc.MessageSequence.create()
-      const reply = rpc.MessageSequence.create()
-      options.setAsync(true)
-      send.writeBoolean(active)
-      return remote.sendMessageRequest(RPCType.setTelemetryActive, send, reply, options).then(() => {
-      }).finally(() => {
-        send.reclaim()
-        reply.reclaim()
-      })
-    }).catch(() => {})
-  }
-
   handleSetScreenState(screenOn: boolean): Promise<void> {
     if (!this.connecting) {
       return Promise.resolve()

@@ -1,8 +1,6 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/easytier.dart';
-import 'package:fl_clash/plugins/service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:riverpod/riverpod.dart';
 
@@ -88,42 +86,11 @@ class EasyTierRoutes extends Notifier<EasyTierRoutesState> {
   static const _maxKnownRoutes = 512;
   final _knownCidrs = <String>{};
   final _retiredSessions = <String>{};
-  Timer? _peerExpiry;
-  int _telemetryWatchers = 0;
-
-  bool get telemetryActive => _telemetryWatchers > 0;
 
   @override
-  EasyTierRoutesState build() {
-    ref.onDispose(() {
-      _peerExpiry?.cancel();
-      if (_telemetryWatchers > 0) {
-        _telemetryWatchers = 0;
-        unawaited(service?.setEasyTierTelemetryActive(false));
-      }
-    });
-    return EasyTierRoutesState();
-  }
+  EasyTierRoutesState build() => EasyTierRoutesState();
 
-  /// Ref-counted foreground telemetry subscription for EasyTier UI surfaces.
-  void acquireTelemetry() {
-    if (++_telemetryWatchers == 1) {
-      unawaited(service?.setEasyTierTelemetryActive(true));
-    }
-  }
-
-  void releaseTelemetry() {
-    if (_telemetryWatchers == 0) return;
-    if (--_telemetryWatchers == 0) {
-      // Cancel stale expiry timer while idle/backgrounded to avoid wakeups.
-      _peerExpiry?.cancel();
-      _peerExpiry = null;
-      unawaited(service?.setEasyTierTelemetryActive(false));
-    }
-  }
-
-  bool applySnapshot(Map snapshot, {String expectedConfigTag = ''}) {
-    if ((snapshot['configTag'] ?? '') != expectedConfigTag) return false;
+  bool applySnapshot(Map snapshot) {
     final sessionId = snapshot['sessionId'];
     final revision = snapshot['revision'];
     final status = snapshot['status'];
@@ -178,8 +145,6 @@ class EasyTierRoutes extends Notifier<EasyTierRoutesState> {
   }
 
   bool markStopped() {
-    _peerExpiry?.cancel();
-    _peerExpiry = null;
     return _setState(
       EasyTierRoutesState(
         sessionId: state.sessionId,
@@ -190,25 +155,16 @@ class EasyTierRoutes extends Notifier<EasyTierRoutesState> {
   }
 
   bool reset() {
-    _peerExpiry?.cancel();
-    _peerExpiry = null;
     if (state.sessionId != null) _retiredSessions.add(state.sessionId!);
     _knownCidrs.clear();
     return _setState(EasyTierRoutesState());
   }
 
   EasyTierRoutesState _readTelemetry(Map snapshot, String routeStatus) {
-    _peerExpiry?.cancel();
-    _peerExpiry = null;
     if (routeStatus == 'stopped') return EasyTierRoutesState();
     final status = snapshot['peerStatus'];
-    final capturedAt = snapshot['capturedAt'];
     final rawPeers = snapshot['peers'];
-    final now = DateTime.now().millisecondsSinceEpoch;
     if (!{'starting', 'ready', 'unavailable'}.contains(status) ||
-        capturedAt is! int ||
-        capturedAt < 0 ||
-        capturedAt > now + 5000 ||
         rawPeers is! List ||
         rawPeers.length > 512) {
       return EasyTierRoutesState(peerStatus: 'unavailable');
@@ -224,15 +180,8 @@ class EasyTierRoutes extends Notifier<EasyTierRoutesState> {
         _ipv4(snapshot['virtualIpv4']) == null) {
       return EasyTierRoutesState(peerStatus: 'unavailable');
     }
-    final expiresIn =
-        (status == 'starting' ? 35000 : 15000) - (now - capturedAt);
-    final effective =
-        _telemetryWatchers > 0 && status != 'unavailable' && expiresIn <= 0
-        ? 'stale'
-        : status as String;
-    _schedulePeerExpiry(effective, expiresIn);
     return EasyTierRoutesState(
-      peerStatus: effective,
+      peerStatus: status as String,
       virtualIpv4: _ipv4(snapshot['virtualIpv4']),
       peers: peers,
     );
@@ -300,28 +249,6 @@ class EasyTierRoutes extends Notifier<EasyTierRoutesState> {
   String _sanitizeTelemetryText(String value) =>
       value.replaceAll(RegExp(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]'), '');
 
-  void _schedulePeerExpiry(String effective, int expiresIn) {
-    // Only run an expiry timer while a foreground UI surface actively watches telemetry.
-    if (_telemetryWatchers <= 0 ||
-        (effective != 'ready' && effective != 'starting')) {
-      return;
-    }
-    _peerExpiry = Timer(Duration(milliseconds: expiresIn), () {
-      if (!ref.mounted || _telemetryWatchers == 0) return;
-      // Stale display data must never withdraw routes or reload the proxy.
-      state = EasyTierRoutesState(
-        sessionId: state.sessionId,
-        revision: state.revision,
-        status: state.status,
-        activeCidrs: state.activeCidrs,
-        blockedCidrs: state.blockedCidrs,
-        peerStatus: 'stale',
-        virtualIpv4: state.virtualIpv4,
-        peers: state.peers,
-      );
-    });
-  }
-
   String? _ipv4(Object? value) {
     if (value is! String || !RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(value)) {
       return null;
@@ -334,7 +261,6 @@ class EasyTierRoutes extends Notifier<EasyTierRoutesState> {
     final routesChanged =
         !listEquals(state.activeCidrs, next.activeCidrs) ||
         !listEquals(state.blockedCidrs, next.blockedCidrs);
-    // Avoid broadcasting Riverpod rebuilds when neither routes nor telemetry changed.
     if (!routesChanged && state.sameContent(next)) {
       return false;
     }

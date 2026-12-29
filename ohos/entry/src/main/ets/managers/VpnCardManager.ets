@@ -200,9 +200,11 @@ export default class VpnCardManager {
       const changed = summary.vpnStatus !== status
       summary.vpnStatus = status
       if (ready !== undefined) summary.ready = ready
-      if (summary.easyTier && status === 'stopped') summary.easyTierStatus = 'stopped'
-      if (summary.easyTier && status === 'starting' && changed) summary.easyTierStatus = 'starting'
-      if (summary.easyTier && status === 'failed') summary.easyTierStatus = 'unavailable'
+      if (!summary.easyTier) summary.easyTierStatus = 'disabled'
+      else if (status === 'stopped') summary.easyTierStatus = 'stopped'
+      else if (status === 'starting' && changed) summary.easyTierStatus = 'starting'
+      else if (status === 'connected') summary.easyTierStatus = 'ready'
+      else if (status === 'failed') summary.easyTierStatus = 'unavailable'
       this.writeSummaryIfChanged(summary)
     } catch (_) {}
     this.pushForms(summary, status, ready)

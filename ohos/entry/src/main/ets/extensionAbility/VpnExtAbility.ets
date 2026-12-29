@@ -12,11 +12,6 @@ import {
   adoptTunFd,
 } from 'core'
 import { AccessControlMode, State, VpnOptions } from '../models/State'
-import {
-  EasyTierManagerLike,
-  EasyTierRouteSnapshot,
-  EasyTierStartOptions,
-} from '../models/EasyTierTypes'
 import { ChunkedSender, ChunkedReader } from '../utils/Rpc'
 import ConcordLocalClient from '../utils/ConcordLocalClient'
 import PowerManager from '../managers/PowerManager'
@@ -52,31 +47,15 @@ interface DiagnosticMessage {
   arguments: DiagnosticEvent
 }
 
-interface EasyTierRouteEvent {
-  type: string
-  data: EasyTierRouteSnapshot
-}
-
-interface EasyTierRouteMessage {
-  method: string
-  arguments: EasyTierRouteEvent
-}
-
 interface SyncedSharedState {
   currentProfileName?: string
   openLogs?: boolean
   vpnOptions?: VpnOptions | null
 }
 
-function sanitizeSecret(message: string, secret: string): string {
-  if (!secret) return message
-  const escaped = JSON.stringify(secret).slice(1, -1)
-  return message.split(escaped).join('[已隐藏]').split(secret).join('[已隐藏]')
-}
-
-function formatStageError(stage: string, error: Error | undefined, secret: string): string {
+function formatStageError(stage: string, error: Error | undefined): string {
   const detail = error?.message ?? String(error ?? '未知错误')
-  return sanitizeSecret(`${stage}: ${detail}`, secret)
+  return `${stage}: ${detail}`
 }
 
 function sanitizePackageList(packages: string[] | undefined): string[] {
@@ -93,7 +72,6 @@ export enum RPCType {
   stopService = 2,
   getRunTime = 3,
   quickSetup = 4,
-  setTelemetryActive = 5,
   setScreenState = 6,
   syncState = 7,
   setEventListener = 8,
@@ -139,10 +117,6 @@ export class ServiceStub extends rpc.RemoteObject {
       const remote = send.readRemoteObject() as rpc.RemoteObject
       this.parent.handleQuickSetup(initParams, setupParams, remote)
       return true
-    } else if (code === RPCType.setTelemetryActive) {
-      const active = send.readBoolean()
-      this.parent.handleSetTelemetryActive(active)
-      return true
     } else if (code === RPCType.setScreenState) {
       const screenOn = send.readBoolean()
       this.parent.handleSetScreenState(screenOn)
@@ -172,7 +146,6 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   private coreStarted: boolean = false
   private runTime: number = 0
   private sender: ChunkedSender = new ChunkedSender()
-  private easyTier: EasyTierManagerLike | undefined
   private operation: Promise<void> = Promise.resolve()
   private startGeneration: number = 0
   private tunStarted: boolean = false
@@ -181,10 +154,6 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   private diagnosticBacklog: string[] = []
   private diagnosticSending: boolean = false
   private eventListenerGeneration: number = 0
-  private latestRouteSnapshot: string | undefined
-  private deliveredRouteSnapshot: string | undefined
-  private networkSecret: string = ''
-  private telemetryActive: boolean = false
   private screenOn: boolean = true
   private logsEnabled: boolean = false
   private cachedState: State | null = null
@@ -210,7 +179,6 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     this.recordDiagnostic('VPN', 'info', '扩展销毁，开始清理')
     this.destroyed = true
     ++this.startGeneration
-    this.easyTier?.cancel()
     this.enqueue(async () => {
       await this.stopVpn()
       await this.networkManager?.unsubscribe()
@@ -264,34 +232,6 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     }
     this.recordDiagnostic('VPN', 'error', `Concord Unix Socket 监听失败: rc=${rc}`)
     return null
-  }
-
-  private async ensureEasyTier(): Promise<EasyTierManagerLike> {
-    if (this.easyTier) {
-      return this.easyTier
-    }
-    // Dynamically import EasyTierManager so libeasytier_ohrs.so is never loaded when disabled.
-    const module = await import('../managers/EasyTierManager')
-    const instance: EasyTierManagerLike = module.createEasyTierManager(
-      `${this.context.filesDir}/easytier`,
-      () => {
-        ++this.startGeneration
-        this.enqueue(async () => {
-          await this.stopVpn()
-        })
-      },
-      (level: string, message: string) => {
-        this.recordDiagnostic('EasyTier', level, message)
-      },
-      (snapshot: EasyTierRouteSnapshot) => {
-        this.recordRoutes(snapshot)
-      },
-    )
-    instance.setTelemetryActive(this.telemetryActive)
-    instance.setScreenOn(this.screenOn)
-    instance.setLogsEnabled(this.logsEnabled)
-    this.easyTier = instance
-    return instance
   }
 
   private toLinkAddress(cidr: string, family: number): vpnExtension.LinkAddress {
@@ -352,7 +292,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     const routeAddress: string[] = (options.routes && options.routes.length > 0)
       ? options.routes
       : (options.routeAddress ?? [])
-    const ipv4RouteAddress = options.easyTier?.enable
+    const ipv4RouteAddress = options.easyTierEnabled === true
       ? []
       : routeAddress.filter((it: string) => !it.includes(':'))
     const ipv6RouteAddress = routeAddress.filter((it: string) => it.includes(':'))
@@ -448,9 +388,6 @@ export default class VpnExtAbility extends VpnExtensionAbility {
 
   private async stopVpn(): Promise<void> {
     await this.powerManager?.unsubscribe().catch(() => {})
-    if (this.easyTier) {
-      await this.easyTier.stop()
-    }
     if (this.tunStarted) {
       try {
         await this.concord.stopTun()
@@ -468,14 +405,14 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     new VpnCardManager(this.context).publish('stopped', false)
   }
 
-  private enqueue(task: () => Promise<void>, remote?: rpc.RemoteObject, secret: string = ''): void {
+  private enqueue(task: () => Promise<void>, remote?: rpc.RemoteObject): void {
     const next = this.operation.then(async () => {
       try {
         await task()
         if (remote) this.sendResult(remote, this.runTime)
       } catch (error) {
         if (remote) {
-          this.sendResult(remote, this.runTime, sanitizeSecret((error as Error)?.message ?? String(error), secret))
+          this.sendResult(remote, this.runTime, (error as Error)?.message ?? String(error))
         }
       }
     })
@@ -483,7 +420,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   }
 
   private recordDiagnostic(source: string, level: string, message: string): void {
-    const text = sanitizeSecret(`[${source}] ${message}`, this.networkSecret).slice(0, 2400)
+    const text = `[${source}] ${message}`.slice(0, 2400)
     const row: DiagnosticLogRow = {
       LogLevel: level,
       Payload: text,
@@ -500,12 +437,10 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     if (this.diagnosticSending || !this.diagnosticRemote) return
     this.diagnosticSending = true
     try {
-      while (this.diagnosticRemote &&
-        (this.latestRouteSnapshot !== this.deliveredRouteSnapshot || this.diagnosticBacklog.length > 0)) {
+      while (this.diagnosticRemote && this.diagnosticBacklog.length > 0) {
         const remote = this.diagnosticRemote
         const listenerGeneration = this.eventListenerGeneration
-        const route = this.latestRouteSnapshot !== this.deliveredRouteSnapshot ? this.latestRouteSnapshot : undefined
-        const data = route ?? this.diagnosticBacklog[0]
+        const data = this.diagnosticBacklog[0]
         try {
           await this.sender.send(remote, 0, data, null)
         } catch (_) {
@@ -514,36 +449,16 @@ export default class VpnExtAbility extends VpnExtensionAbility {
           }
           break
         }
-        if (route !== undefined) {
-          if (listenerGeneration === this.eventListenerGeneration) {
-            this.deliveredRouteSnapshot = route
-          }
-        } else if (this.diagnosticBacklog[0] === data) {
+        if (this.diagnosticBacklog[0] === data) {
           this.diagnosticBacklog.shift()
         }
       }
     } finally {
       this.diagnosticSending = false
-      if (this.diagnosticRemote &&
-        (this.latestRouteSnapshot !== this.deliveredRouteSnapshot || this.diagnosticBacklog.length > 0)) {
+      if (this.diagnosticRemote && this.diagnosticBacklog.length > 0) {
         this.flushDiagnosticLogs().catch(() => {})
       }
     }
-  }
-
-  private recordRoutes(snapshot: EasyTierRouteSnapshot): void {
-    const cardStatus = snapshot.status === 'ready'
-      ? (snapshot.peerStatus === 'ready' ? 'ready' : 'unavailable')
-      : snapshot.status
-    try {
-      new VpnCardManager(this.context).setEasyTierStatus(cardStatus)
-    } catch (_) {
-      // Card update failure must never disrupt VPN operation.
-    }
-    const event: EasyTierRouteEvent = { type: 'easyTierRoutes', data: snapshot }
-    const envelope: EasyTierRouteMessage = { method: 'message', arguments: event }
-    this.latestRouteSnapshot = JSON.stringify(envelope)
-    this.flushDiagnosticLogs().catch(() => {})
   }
 
   private sendResult(remote: rpc.RemoteObject, runTime: number, error: string = ''): void {
@@ -571,18 +486,11 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   handleSetEventListener(remote: rpc.RemoteObject): void {
     ++this.eventListenerGeneration
     this.diagnosticRemote = remote
-    this.deliveredRouteSnapshot = undefined
     this.flushDiagnosticLogs().catch(() => {})
-  }
-
-  handleSetTelemetryActive(active: boolean): void {
-    this.telemetryActive = active
-    this.easyTier?.setTelemetryActive(active)
   }
 
   handleSetScreenState(screenOn: boolean): void {
     this.screenOn = screenOn
-    this.easyTier?.setScreenOn(screenOn)
   }
 
   handleSyncState(raw: string): void {
@@ -590,10 +498,9 @@ export default class VpnExtAbility extends VpnExtensionAbility {
       const parsed = JSON.parse(raw) as SyncedSharedState
       if (typeof parsed.openLogs === 'boolean') {
         this.logsEnabled = parsed.openLogs
-        this.easyTier?.setLogsEnabled(this.logsEnabled)
       }
       if (typeof parsed.currentProfileName === 'string' && parsed.currentProfileName.length > 0) {
-        const easyTierEnabled = parsed.vpnOptions?.easyTier?.enable === true
+        const easyTierEnabled = parsed.vpnOptions?.easyTierEnabled === true
         new VpnCardManager(this.context).updateSummary(parsed.currentProfileName, easyTierEnabled)
       }
       this.cachedState = parsed as State
@@ -603,11 +510,9 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   }
 
   handleStartService(vpnOptions: VpnOptions, runTime: number, remote: rpc.RemoteObject): void {
-    const networkSecret = vpnOptions.easyTier?.networkSecret ?? ''
-    this.networkSecret = networkSecret
-    this.recordDiagnostic('VPN', 'info', `收到启动请求，EasyTier=${vpnOptions.easyTier?.enable ? '开启' : '关闭'}`)
+    const easyTierEnabled = vpnOptions.easyTierEnabled === true
+    this.recordDiagnostic('VPN', 'info', `收到启动请求，EasyTier=${easyTierEnabled ? '开启（原生）' : '关闭'}`)
     const generation = ++this.startGeneration
-    this.easyTier?.cancel()
     this.enqueue(async () => {
       let stage = 'VPN 初始化'
       try {
@@ -681,22 +586,6 @@ export default class VpnExtAbility extends VpnExtensionAbility {
           this.tunStarted = true
           await this.pushLatestPhysicalDns(false)
 
-          if (vpnOptions.easyTier?.enable) {
-            stage = 'EasyTier 启动'
-            this.recordDiagnostic('VPN', 'info', stage)
-            const easyTier = await this.ensureEasyTier()
-            const startOptions: EasyTierStartOptions = {
-              processProtected,
-              logsEnabled: this.logsEnabled,
-            }
-            await easyTier.start(
-              vpnOptions.easyTier,
-              connectionObj,
-              vpnOptions.easyTierRouteConfigTag ?? '',
-              startOptions,
-            )
-          }
-
           stage = 'VPN 生成连接标识'
           this.recordDiagnostic('VPN', 'info', stage)
           this.vpnId = deviceInfo.sdkApiVersion >= 20
@@ -718,16 +607,15 @@ export default class VpnExtAbility extends VpnExtensionAbility {
         this.recordDiagnostic('VPN', 'info', '启动完成')
       } catch (error) {
         await this.stopVpn().catch(() => {})
-        throw new Error(formatStageError(stage, error as Error, networkSecret))
+        throw new Error(formatStageError(stage, error as Error))
       }
-    }, remote, networkSecret)
+    }, remote)
   }
 
   handleStopService(remote: rpc.RemoteObject): void {
     new VpnCardManager(this.context).publish('stopping')
     this.recordDiagnostic('VPN', 'info', '收到停止请求')
     ++this.startGeneration
-    this.easyTier?.cancel()
     this.enqueue(async () => {
       await this.stopVpn()
     }, remote)

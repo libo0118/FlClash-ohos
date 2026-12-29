@@ -368,9 +368,10 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
   );
   final vpnSetting = ref.watch(vpnSettingProvider);
   final developerBuild = ref.watch(isDeveloperBuildProvider);
-  final easyTier = system.isOhos && !developerBuild
-      ? ref.watch(appSettingProvider.select((state) => state.easyTier))
-      : const EasyTierProps();
+  final easyTierEnabled =
+      system.isOhos &&
+      !developerBuild &&
+      ref.watch(appSettingProvider.select((state) => state.easyTier.enable));
   final routeAddress = ref.watch(vpnRouteAddressProvider.future);
   final modules = ref.watch(mitmModuleNetworkProvider.future);
   final tun = clashConfig.tun;
@@ -395,10 +396,7 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
     routeAddress: await routeAddress,
     mtu: tun.mtu,
     congestionController: tun.congestionController,
-    easyTier: easyTier,
-    easyTierRouteConfigTag: easyTier.enable
-        ? easyTierRouteConfigTag(easyTier)
-        : '',
+    easyTierEnabled: easyTierEnabled,
   );
 }
 

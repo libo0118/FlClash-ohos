@@ -1,4 +1,4 @@
-// Contract & unit checks for the Concord + EasyTier HarmonyOS architecture.
+// Contract & unit checks for the Concord + native EasyTier HarmonyOS architecture.
 // Runs against the actual ArkTS sources with HarmonyOS APIs mocked.
 // Usage: node ohos/tests/concord_ohos.test.cjs
 const assert = require('node:assert/strict')
@@ -95,7 +95,7 @@ function testVpnCardDeduplication() {
   assert.equal(harness.renameCount, 0, 'duplicate card updates must not rename summary file')
   assert.equal(harness.updates.length, 0, 'duplicate card updates must not trigger formProvider.updateForm')
 
-  // Real state changes must still persist and notify FormKit.
+  // Real state changes must still persist and notify FormKit using boolean summary.easyTier.
   manager.setEasyTierStatus('unavailable')
   assert.ok(harness.writeCount > 0, 'real easyTierStatus change must persist summary')
   assert.equal(harness.updates.length, 1, 'real easyTierStatus change must update registered card')
@@ -108,28 +108,40 @@ function testVpnCardDeduplication() {
   assert.equal(harness.updates[0].data.vpnStatus, 'stopped')
 }
 
-function testEasyTierLowPowerContract() {
-  const src = readEts('managers/EasyTierManager.ets')
-  assert.match(src, /setTelemetryActive\s*\(/, 'EasyTierManager must expose setTelemetryActive(active)')
-  assert.match(src, /setScreenOn\s*\(/, 'EasyTierManager must expose setScreenOn(on)')
-  assert.match(src, /processProtected/, 'EasyTierManager.start must accept processProtected option')
-  assert.match(src, /logsEnabled/, 'EasyTierManager.start must gate log draining via logsEnabled option')
-  assert.ok(!/heartbeat\s*=\s*true|heartbeat:\s*true/.test(src), 'EasyTierManager must not force unconditional heartbeat snapshots')
+function testNativeEasyTierNoLegacyGlue() {
+  // Removed legacy ArkTS EasyTier HAR wrapper files must not return.
+  assert.equal(
+    fs.existsSync(path.join(etsRoot, 'managers/EasyTierManager.ets')),
+    false,
+    'legacy EasyTierManager.ets must be removed after switching to native libconcord_easytier.so',
+  )
+  assert.equal(
+    fs.existsSync(path.join(etsRoot, 'models/EasyTierTypes.ets')),
+    false,
+    'legacy EasyTierTypes.ets must be removed after switching to native libconcord_easytier.so',
+  )
+
+  const ohPkg = fs.readFileSync(path.join(repoRoot, 'ohos/entry/oh-package.json5'), 'utf8')
+  assert.ok(!ohPkg.includes('easytier-ohrs'), 'oh-package.json5 must not depend on easytier-ohrs.har')
+
+  const stateSrc = readEts('models/State.ets')
+  assert.ok(!stateSrc.includes('networkSecret'), 'State.ets must not carry EasyTier networkSecret across IPC')
+  assert.ok(!/class\s+EasyTierProps\b/.test(stateSrc), 'State.ets must remove legacy EasyTierProps class')
+  assert.match(stateSrc, /easyTierEnabled/, 'VpnOptions in State.ets must expose boolean easyTierEnabled')
+
+  const vpnSrc = readEts('extensionAbility/VpnExtAbility.ets')
+  for (const forbidden of ['easytier-ohrs', 'EasyTierManager', 'EasyTierTypes', 'networkSecret', 'setTelemetryActive']) {
+    assert.ok(!vpnSrc.includes(forbidden), `VpnExtAbility.ets must not contain legacy reference: ${forbidden}`)
+  }
+
+  const pluginSrc = readEts('plugins/ServicePlugin.ets')
+  for (const forbidden of ['easytier-ohrs', 'EasyTierManager', 'networkSecret', 'setTelemetryActive']) {
+    assert.ok(!pluginSrc.includes(forbidden), `ServicePlugin.ets must not contain legacy reference: ${forbidden}`)
+  }
 }
 
 function testVpnExtAbilityConcordContract() {
   const src = readEts('extensionAbility/VpnExtAbility.ets')
-
-  // Dynamic import prevents loading libeasytier_ohrs.so when EasyTier is disabled.
-  assert.ok(
-    !/^\s*import\s+.*EasyTierManager/m.test(src),
-    'VpnExtAbility must not statically import EasyTierManager at module load time',
-  )
-  assert.match(
-    src,
-    /import\s*\(\s*['"]\.\.\/managers\/EasyTierManager['"]\s*\)/,
-    'VpnExtAbility must lazily dynamic-import EasyTierManager on demand',
-  )
 
   // One-shot concord_listen guard: stopListen must only appear inside onDestroy cleanup.
   assert.match(src, /startListen\s*\(/, 'VpnExtAbility must call startListen')
@@ -137,14 +149,13 @@ function testVpnExtAbilityConcordContract() {
   const stopListenMatches = src.match(/stopListen\s*\(/g) ?? []
   assert.equal(stopListenMatches.length, 1, 'stopListen is irreversible and should only be invoked once (in onDestroy)')
 
-  // Unified RPCType enum contract shared with EntryAbility.
+  // Unified RPCType enum contract shared with EntryAbility (setTelemetryActive retired).
   for (const [name, value] of [
     ['initCore', 0],
     ['startService', 1],
     ['stopService', 2],
     ['getRunTime', 3],
     ['quickSetup', 4],
-    ['setTelemetryActive', 5],
     ['setScreenState', 6],
     ['syncState', 7],
     ['setEventListener', 8],
@@ -157,6 +168,7 @@ function testVpnExtAbilityConcordContract() {
   assert.match(src, /isBlocking\s*:\s*!.*allowBypass/, 'VpnConfig must set isBlocking: !allowBypass')
   assert.match(src, /trim\s*\(/, 'VpnConfig app package lists must trim entries')
   assert.match(src, /new\s+Set\s*[<(]/, 'VpnConfig app package lists must deduplicate entries')
+  assert.match(src, /easyTierEnabled/, 'VpnExtAbility must read lightweight boolean easyTierEnabled')
 
   // Host protection fast path.
   assert.match(src, /protectProcessNet/, 'VpnExtAbility should attempt protectProcessNet() fast path')
@@ -192,7 +204,7 @@ function testPrismUiPatchScript() {
 function main() {
   const checks = [
     ['VpnCardManager deduplication', testVpnCardDeduplication],
-    ['EasyTierManager low-power contract', testEasyTierLowPowerContract],
+    ['Native EasyTier cleanup (no legacy HAR/secret glue)', testNativeEasyTierNoLegacyGlue],
     ['VpnExtAbility Concord contract', testVpnExtAbilityConcordContract],
     ['PowerManager & NotificationManager contracts', testPowerAndNotificationContracts],
     ['patch-prism-ui-ohos.cjs --check', testPrismUiPatchScript],

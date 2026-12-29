@@ -751,7 +751,7 @@ $EasyTierPropsCopyWith<$Res> get easyTier {
 /// @nodoc
 mixin _$EasyTierProps {
 
- bool get enable; bool get ipv6; String get networkName; String get networkSecret; List<String> get peerUrls; List<String> get cidrs;
+ bool get enable; bool get ipv6; String get networkName; String get networkSecret; List<String> get peerUrls; List<String> get cidrs; String get hostname; String get ipv4; String get dialerProxy; String get tldDnsZone; bool get latencyFirst; bool get disableP2p; bool get privateMode; List<String> get exitNodes;
 /// Create a copy of EasyTierProps
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -765,20 +765,20 @@ $EasyTierPropsCopyWith<EasyTierProps> get copyWith => _$EasyTierPropsCopyWithImp
 @override
 bool operator ==(Object other) {
   final _this = this as EasyTierProps;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is EasyTierProps&&(identical(other.enable, _this.enable) || other.enable == _this.enable)&&(identical(other.ipv6, _this.ipv6) || other.ipv6 == _this.ipv6)&&(identical(other.networkName, _this.networkName) || other.networkName == _this.networkName)&&(identical(other.networkSecret, _this.networkSecret) || other.networkSecret == _this.networkSecret)&&const DeepCollectionEquality().equals(other.peerUrls, _this.peerUrls)&&const DeepCollectionEquality().equals(other.cidrs, _this.cidrs));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is EasyTierProps&&(identical(other.enable, _this.enable) || other.enable == _this.enable)&&(identical(other.ipv6, _this.ipv6) || other.ipv6 == _this.ipv6)&&(identical(other.networkName, _this.networkName) || other.networkName == _this.networkName)&&(identical(other.networkSecret, _this.networkSecret) || other.networkSecret == _this.networkSecret)&&const DeepCollectionEquality().equals(other.peerUrls, _this.peerUrls)&&const DeepCollectionEquality().equals(other.cidrs, _this.cidrs)&&(identical(other.hostname, _this.hostname) || other.hostname == _this.hostname)&&(identical(other.ipv4, _this.ipv4) || other.ipv4 == _this.ipv4)&&(identical(other.dialerProxy, _this.dialerProxy) || other.dialerProxy == _this.dialerProxy)&&(identical(other.tldDnsZone, _this.tldDnsZone) || other.tldDnsZone == _this.tldDnsZone)&&(identical(other.latencyFirst, _this.latencyFirst) || other.latencyFirst == _this.latencyFirst)&&(identical(other.disableP2p, _this.disableP2p) || other.disableP2p == _this.disableP2p)&&(identical(other.privateMode, _this.privateMode) || other.privateMode == _this.privateMode)&&const DeepCollectionEquality().equals(other.exitNodes, _this.exitNodes));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as EasyTierProps;
-  return Object.hash(runtimeType,_this.enable,_this.ipv6,_this.networkName,_this.networkSecret,const DeepCollectionEquality().hash(_this.peerUrls),const DeepCollectionEquality().hash(_this.cidrs));
+  return Object.hash(runtimeType,_this.enable,_this.ipv6,_this.networkName,_this.networkSecret,const DeepCollectionEquality().hash(_this.peerUrls),const DeepCollectionEquality().hash(_this.cidrs),_this.hostname,_this.ipv4,_this.dialerProxy,_this.tldDnsZone,_this.latencyFirst,_this.disableP2p,_this.privateMode,const DeepCollectionEquality().hash(_this.exitNodes));
 }
 
 @override
 String toString() {
   final _this = this as EasyTierProps;
-  return 'EasyTierProps(enable: ${_this.enable}, ipv6: ${_this.ipv6}, networkName: ${_this.networkName}, networkSecret: ${_this.networkSecret}, peerUrls: ${_this.peerUrls}, cidrs: ${_this.cidrs})';
+  return 'EasyTierProps(enable: ${_this.enable}, ipv6: ${_this.ipv6}, networkName: ${_this.networkName}, networkSecret: ${_this.networkSecret}, peerUrls: ${_this.peerUrls}, cidrs: ${_this.cidrs}, hostname: ${_this.hostname}, ipv4: ${_this.ipv4}, dialerProxy: ${_this.dialerProxy}, tldDnsZone: ${_this.tldDnsZone}, latencyFirst: ${_this.latencyFirst}, disableP2p: ${_this.disableP2p}, privateMode: ${_this.privateMode}, exitNodes: ${_this.exitNodes})';
 }
 
 
@@ -789,7 +789,7 @@ abstract mixin class $EasyTierPropsCopyWith<$Res>  {
   factory $EasyTierPropsCopyWith(EasyTierProps value, $Res Function(EasyTierProps) _then) = _$EasyTierPropsCopyWithImpl;
 @useResult
 $Res call({
- bool enable, bool ipv6, String networkName, String networkSecret, List<String> peerUrls, List<String> cidrs
+ bool enable, bool ipv6, String networkName, String networkSecret, List<String> peerUrls, List<String> cidrs, String hostname, String ipv4, String dialerProxy, String tldDnsZone, bool latencyFirst, bool disableP2p, bool privateMode, List<String> exitNodes
 });
 
 
@@ -806,7 +806,7 @@ class _$EasyTierPropsCopyWithImpl<$Res>
 
 /// Create a copy of EasyTierProps
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? enable = null,Object? ipv6 = null,Object? networkName = null,Object? networkSecret = null,Object? peerUrls = null,Object? cidrs = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? enable = null,Object? ipv6 = null,Object? networkName = null,Object? networkSecret = null,Object? peerUrls = null,Object? cidrs = null,Object? hostname = null,Object? ipv4 = null,Object? dialerProxy = null,Object? tldDnsZone = null,Object? latencyFirst = null,Object? disableP2p = null,Object? privateMode = null,Object? exitNodes = null,}) {
   return _then(EasyTierProps(
 enable: null == enable ? _self.enable : enable // ignore: cast_nullable_to_non_nullable
 as bool,ipv6: null == ipv6 ? _self.ipv6 : ipv6 // ignore: cast_nullable_to_non_nullable
@@ -814,6 +814,14 @@ as bool,networkName: null == networkName ? _self.networkName : networkName // ig
 as String,networkSecret: null == networkSecret ? _self.networkSecret : networkSecret // ignore: cast_nullable_to_non_nullable
 as String,peerUrls: null == peerUrls ? _self.peerUrls : peerUrls // ignore: cast_nullable_to_non_nullable
 as List<String>,cidrs: null == cidrs ? _self.cidrs : cidrs // ignore: cast_nullable_to_non_nullable
+as List<String>,hostname: null == hostname ? _self.hostname : hostname // ignore: cast_nullable_to_non_nullable
+as String,ipv4: null == ipv4 ? _self.ipv4 : ipv4 // ignore: cast_nullable_to_non_nullable
+as String,dialerProxy: null == dialerProxy ? _self.dialerProxy : dialerProxy // ignore: cast_nullable_to_non_nullable
+as String,tldDnsZone: null == tldDnsZone ? _self.tldDnsZone : tldDnsZone // ignore: cast_nullable_to_non_nullable
+as String,latencyFirst: null == latencyFirst ? _self.latencyFirst : latencyFirst // ignore: cast_nullable_to_non_nullable
+as bool,disableP2p: null == disableP2p ? _self.disableP2p : disableP2p // ignore: cast_nullable_to_non_nullable
+as bool,privateMode: null == privateMode ? _self.privateMode : privateMode // ignore: cast_nullable_to_non_nullable
+as bool,exitNodes: null == exitNodes ? _self.exitNodes : exitNodes // ignore: cast_nullable_to_non_nullable
 as List<String>,
   ));
 }
@@ -899,10 +907,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool enable,  bool ipv6,  String networkName,  String networkSecret,  List<String> peerUrls,  List<String> cidrs)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool enable,  bool ipv6,  String networkName,  String networkSecret,  List<String> peerUrls,  List<String> cidrs,  String hostname,  String ipv4,  String dialerProxy,  String tldDnsZone,  bool latencyFirst,  bool disableP2p,  bool privateMode,  List<String> exitNodes)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _EasyTierProps() when $default != null:
-return $default(_that.enable,_that.ipv6,_that.networkName,_that.networkSecret,_that.peerUrls,_that.cidrs);case _:
+return $default(_that.enable,_that.ipv6,_that.networkName,_that.networkSecret,_that.peerUrls,_that.cidrs,_that.hostname,_that.ipv4,_that.dialerProxy,_that.tldDnsZone,_that.latencyFirst,_that.disableP2p,_that.privateMode,_that.exitNodes);case _:
   return orElse();
 
 }
@@ -920,10 +928,10 @@ return $default(_that.enable,_that.ipv6,_that.networkName,_that.networkSecret,_t
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool enable,  bool ipv6,  String networkName,  String networkSecret,  List<String> peerUrls,  List<String> cidrs)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool enable,  bool ipv6,  String networkName,  String networkSecret,  List<String> peerUrls,  List<String> cidrs,  String hostname,  String ipv4,  String dialerProxy,  String tldDnsZone,  bool latencyFirst,  bool disableP2p,  bool privateMode,  List<String> exitNodes)  $default,) {final _that = this;
 switch (_that) {
 case _EasyTierProps():
-return $default(_that.enable,_that.ipv6,_that.networkName,_that.networkSecret,_that.peerUrls,_that.cidrs);case _:
+return $default(_that.enable,_that.ipv6,_that.networkName,_that.networkSecret,_that.peerUrls,_that.cidrs,_that.hostname,_that.ipv4,_that.dialerProxy,_that.tldDnsZone,_that.latencyFirst,_that.disableP2p,_that.privateMode,_that.exitNodes);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -940,10 +948,10 @@ return $default(_that.enable,_that.ipv6,_that.networkName,_that.networkSecret,_t
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool enable,  bool ipv6,  String networkName,  String networkSecret,  List<String> peerUrls,  List<String> cidrs)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool enable,  bool ipv6,  String networkName,  String networkSecret,  List<String> peerUrls,  List<String> cidrs,  String hostname,  String ipv4,  String dialerProxy,  String tldDnsZone,  bool latencyFirst,  bool disableP2p,  bool privateMode,  List<String> exitNodes)?  $default,) {final _that = this;
 switch (_that) {
 case _EasyTierProps() when $default != null:
-return $default(_that.enable,_that.ipv6,_that.networkName,_that.networkSecret,_that.peerUrls,_that.cidrs);case _:
+return $default(_that.enable,_that.ipv6,_that.networkName,_that.networkSecret,_that.peerUrls,_that.cidrs,_that.hostname,_that.ipv4,_that.dialerProxy,_that.tldDnsZone,_that.latencyFirst,_that.disableP2p,_that.privateMode,_that.exitNodes);case _:
   return null;
 
 }
@@ -955,7 +963,7 @@ return $default(_that.enable,_that.ipv6,_that.networkName,_that.networkSecret,_t
 @JsonSerializable()
 
 class _EasyTierProps implements EasyTierProps {
-  const _EasyTierProps({this.enable = false, this.ipv6 = false, this.networkName = '', this.networkSecret = '',  List<String> peerUrls = const [],  List<String> cidrs = const []}): _peerUrls = peerUrls,_cidrs = cidrs;
+  const _EasyTierProps({this.enable = false, this.ipv6 = false, this.networkName = '', this.networkSecret = '',  List<String> peerUrls = const [],  List<String> cidrs = const [], this.hostname = '', this.ipv4 = '', this.dialerProxy = '', this.tldDnsZone = 'et.net', this.latencyFirst = false, this.disableP2p = false, this.privateMode = false,  List<String> exitNodes = const []}): _peerUrls = peerUrls,_cidrs = cidrs,_exitNodes = exitNodes;
   factory _EasyTierProps.fromJson(Map<String, dynamic> json) => _$EasyTierPropsFromJson(json);
 
 @override@JsonKey() final  bool enable;
@@ -976,6 +984,20 @@ class _EasyTierProps implements EasyTierProps {
   return EqualUnmodifiableListView(_cidrs);
 }
 
+@override@JsonKey() final  String hostname;
+@override@JsonKey() final  String ipv4;
+@override@JsonKey() final  String dialerProxy;
+@override@JsonKey() final  String tldDnsZone;
+@override@JsonKey() final  bool latencyFirst;
+@override@JsonKey() final  bool disableP2p;
+@override@JsonKey() final  bool privateMode;
+ final  List<String> _exitNodes;
+@override@JsonKey() List<String> get exitNodes {
+  if (_exitNodes is EqualUnmodifiableListView) return _exitNodes;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_exitNodes);
+}
+
 
 /// Create a copy of EasyTierProps
 /// with the given fields replaced by the non-null parameter values.
@@ -990,18 +1012,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _EasyTierProps&&(identical(other.enable, enable) || other.enable == enable)&&(identical(other.ipv6, ipv6) || other.ipv6 == ipv6)&&(identical(other.networkName, networkName) || other.networkName == networkName)&&(identical(other.networkSecret, networkSecret) || other.networkSecret == networkSecret)&&const DeepCollectionEquality().equals(other.peerUrls, _peerUrls)&&const DeepCollectionEquality().equals(other.cidrs, _cidrs));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _EasyTierProps&&(identical(other.enable, enable) || other.enable == enable)&&(identical(other.ipv6, ipv6) || other.ipv6 == ipv6)&&(identical(other.networkName, networkName) || other.networkName == networkName)&&(identical(other.networkSecret, networkSecret) || other.networkSecret == networkSecret)&&const DeepCollectionEquality().equals(other.peerUrls, _peerUrls)&&const DeepCollectionEquality().equals(other.cidrs, _cidrs)&&(identical(other.hostname, hostname) || other.hostname == hostname)&&(identical(other.ipv4, ipv4) || other.ipv4 == ipv4)&&(identical(other.dialerProxy, dialerProxy) || other.dialerProxy == dialerProxy)&&(identical(other.tldDnsZone, tldDnsZone) || other.tldDnsZone == tldDnsZone)&&(identical(other.latencyFirst, latencyFirst) || other.latencyFirst == latencyFirst)&&(identical(other.disableP2p, disableP2p) || other.disableP2p == disableP2p)&&(identical(other.privateMode, privateMode) || other.privateMode == privateMode)&&const DeepCollectionEquality().equals(other.exitNodes, _exitNodes));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,enable,ipv6,networkName,networkSecret,const DeepCollectionEquality().hash(_peerUrls),const DeepCollectionEquality().hash(_cidrs));
+    return Object.hash(runtimeType,enable,ipv6,networkName,networkSecret,const DeepCollectionEquality().hash(_peerUrls),const DeepCollectionEquality().hash(_cidrs),hostname,ipv4,dialerProxy,tldDnsZone,latencyFirst,disableP2p,privateMode,const DeepCollectionEquality().hash(_exitNodes));
 }
 
 @override
 String toString() {
-    return 'EasyTierProps(enable: $enable, ipv6: $ipv6, networkName: $networkName, networkSecret: $networkSecret, peerUrls: $peerUrls, cidrs: $cidrs)';
+    return 'EasyTierProps(enable: $enable, ipv6: $ipv6, networkName: $networkName, networkSecret: $networkSecret, peerUrls: $peerUrls, cidrs: $cidrs, hostname: $hostname, ipv4: $ipv4, dialerProxy: $dialerProxy, tldDnsZone: $tldDnsZone, latencyFirst: $latencyFirst, disableP2p: $disableP2p, privateMode: $privateMode, exitNodes: $exitNodes)';
 }
 
 
@@ -1012,7 +1034,7 @@ abstract mixin class _$EasyTierPropsCopyWith<$Res> implements $EasyTierPropsCopy
   factory _$EasyTierPropsCopyWith(_EasyTierProps value, $Res Function(_EasyTierProps) _then) = __$EasyTierPropsCopyWithImpl;
 @override @useResult
 $Res call({
- bool enable, bool ipv6, String networkName, String networkSecret, List<String> peerUrls, List<String> cidrs
+ bool enable, bool ipv6, String networkName, String networkSecret, List<String> peerUrls, List<String> cidrs, String hostname, String ipv4, String dialerProxy, String tldDnsZone, bool latencyFirst, bool disableP2p, bool privateMode, List<String> exitNodes
 });
 
 
@@ -1029,7 +1051,7 @@ class __$EasyTierPropsCopyWithImpl<$Res>
 
 /// Create a copy of EasyTierProps
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? enable = null,Object? ipv6 = null,Object? networkName = null,Object? networkSecret = null,Object? peerUrls = null,Object? cidrs = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? enable = null,Object? ipv6 = null,Object? networkName = null,Object? networkSecret = null,Object? peerUrls = null,Object? cidrs = null,Object? hostname = null,Object? ipv4 = null,Object? dialerProxy = null,Object? tldDnsZone = null,Object? latencyFirst = null,Object? disableP2p = null,Object? privateMode = null,Object? exitNodes = null,}) {
   return _then(_EasyTierProps(
 enable: null == enable ? _self.enable : enable // ignore: cast_nullable_to_non_nullable
 as bool,ipv6: null == ipv6 ? _self.ipv6 : ipv6 // ignore: cast_nullable_to_non_nullable
@@ -1037,6 +1059,14 @@ as bool,networkName: null == networkName ? _self.networkName : networkName // ig
 as String,networkSecret: null == networkSecret ? _self.networkSecret : networkSecret // ignore: cast_nullable_to_non_nullable
 as String,peerUrls: null == peerUrls ? _self._peerUrls : peerUrls // ignore: cast_nullable_to_non_nullable
 as List<String>,cidrs: null == cidrs ? _self._cidrs : cidrs // ignore: cast_nullable_to_non_nullable
+as List<String>,hostname: null == hostname ? _self.hostname : hostname // ignore: cast_nullable_to_non_nullable
+as String,ipv4: null == ipv4 ? _self.ipv4 : ipv4 // ignore: cast_nullable_to_non_nullable
+as String,dialerProxy: null == dialerProxy ? _self.dialerProxy : dialerProxy // ignore: cast_nullable_to_non_nullable
+as String,tldDnsZone: null == tldDnsZone ? _self.tldDnsZone : tldDnsZone // ignore: cast_nullable_to_non_nullable
+as String,latencyFirst: null == latencyFirst ? _self.latencyFirst : latencyFirst // ignore: cast_nullable_to_non_nullable
+as bool,disableP2p: null == disableP2p ? _self.disableP2p : disableP2p // ignore: cast_nullable_to_non_nullable
+as bool,privateMode: null == privateMode ? _self.privateMode : privateMode // ignore: cast_nullable_to_non_nullable
+as bool,exitNodes: null == exitNodes ? _self._exitNodes : exitNodes // ignore: cast_nullable_to_non_nullable
 as List<String>,
   ));
 }

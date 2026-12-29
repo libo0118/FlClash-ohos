@@ -542,44 +542,45 @@ Iterable<PatchEntry> _easyTierEntries(PatchInputs data) {
   if (!easytier.isEasyTierConfigValid(easyTier)) {
     throw const FormatException('Invalid EasyTier configuration');
   }
-  final config = data.patchConfig;
-  for (final port in [
-    config.mixedPort,
-    config.port,
-    config.socksPort,
-    config.redirPort,
-    config.tproxyPort,
-  ]) {
-    if (port == easytier.easyTierSocksPort) {
-      throw const FormatException(
-        'EasyTier SOCKS port conflicts with a Clash port',
-      );
-    }
-  }
   final proxyName = data.easyTierProxyName;
+  final zone = easytier.normalizeEasyTierZone(easyTier.tldDnsZone);
   final (:active, :blocked) = easytier.resolveEasyTierCidrs(
     easyTier,
     learnedCidrs: data.easyTierLearnedCidrs,
     blockedCidrs: data.easyTierBlockedCidrs,
   );
+  final hostname = easyTier.hostname.trim();
+  final ipv4 = easyTier.ipv4.trim();
+  final dialerProxy = easyTier.dialerProxy.trim();
+  final proxy = <String, Object?>{
+    'name': proxyName,
+    'type': 'easytier',
+    'udp': true,
+    'no-listener': true,
+    'network-name': easyTier.networkName.trim(),
+    'network-secret': easyTier.networkSecret,
+    'peers': easyTier.peerUrls,
+    'hostname': hostname.isNotEmpty ? hostname : 'FlClash-ohos',
+    if (ipv4.isNotEmpty) 'ipv4': ipv4 else 'dhcp': true,
+    if (dialerProxy.isNotEmpty) 'dialer-proxy': dialerProxy,
+    if (zone != easytier.defaultEasyTierZone) 'tld-dns-zone': zone,
+    if (easyTier.latencyFirst) 'latency-first': true,
+    if (easyTier.disableP2p) 'disable-p2p': true,
+    if (easyTier.privateMode) 'private-mode': true,
+    if (easyTier.exitNodes.isNotEmpty) 'exit-nodes': easyTier.exitNodes,
+  };
   final rules = <Object?>[
+    'DOMAIN-SUFFIX,$zone,$proxyName',
     for (final cidr in active) 'IP-CIDR,$cidr,$proxyName,no-resolve',
     for (final cidr in blocked) 'IP-CIDR,$cidr,REJECT,no-resolve',
   ];
   return [
     const PatchEntry.replace(['mode'], 'rule'),
-    PatchEntry.append(
-      ['proxies'],
-      [
-        {
-          'name': proxyName,
-          'type': 'socks5',
-          'server': '127.0.0.1',
-          'port': easytier.easyTierSocksPort,
-          'udp': true,
-        },
-      ],
+    PatchEntry.append(['proxies'], [proxy]),
+    PatchEntry.merge(
+      ['dns', 'nameserver-policy'],
+      {'+.$zone': 'easytier://$proxyName'},
     ),
-    if (rules.isNotEmpty) PatchEntry.prepend(['rules'], rules),
+    PatchEntry.prepend(['rules'], rules),
   ];
 }

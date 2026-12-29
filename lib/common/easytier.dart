@@ -1,24 +1,9 @@
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
 import 'package:fl_clash/models/models.dart';
 
-const easyTierSocksPort = 17890;
 const easyTierProxyName = '__FlClash_EasyTier__';
-
-// Local IPC identity only; never include this credential-derived tag in logs.
-String easyTierRouteConfigTag(EasyTierProps props) => sha256
-    .convert(
-      utf8.encode(
-        jsonEncode([
-          props.networkName,
-          props.networkSecret,
-          props.peerUrls,
-          props.ipv6,
-        ]),
-      ),
-    )
-    .toString();
+const defaultEasyTierZone = 'et.net';
 
 String redactEasyTierSecret(String message, String secret) {
   if (secret.isEmpty) return message;
@@ -34,24 +19,62 @@ List<String> splitEasyTierLines(String value) => value
     .toSet()
     .toList();
 
+String normalizeEasyTierZone(String value) {
+  final trimmed = value
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'^\.+|\.+$'), '');
+  if (trimmed.isEmpty) return defaultEasyTierZone;
+  final valid = RegExp(
+    r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$',
+  ).hasMatch(trimmed);
+  return valid ? trimmed : defaultEasyTierZone;
+}
+
+bool isEasyTierZoneValid(String value) {
+  final trimmed = value
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'^\.+|\.+$'), '');
+  if (trimmed.isEmpty) return true;
+  return RegExp(
+    r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$',
+  ).hasMatch(trimmed);
+}
+
+/// Concord's native `libconcord_easytier` builds `tcp://` and `udp://` peer
+/// transports (with optional `?peer-public-key=...` query parameters).
 bool isEasyTierPeerUrl(String value) {
-  final uri = Uri.tryParse(value);
+  final uri = Uri.tryParse(value.trim());
   if (uri == null ||
-      !{
-        'tcp',
-        'udp',
-        'quic',
-        'ws',
-        'wss',
-        'wg',
-        'faketcp',
-      }.contains(uri.scheme) ||
+      !const {'tcp', 'udp'}.contains(uri.scheme.toLowerCase()) ||
       uri.host.isEmpty ||
       uri.userInfo.isNotEmpty) {
     return false;
   }
-  if (!uri.hasPort) return uri.scheme == 'ws' || uri.scheme == 'wss';
-  return uri.port > 0 && uri.port <= 65535;
+  return uri.hasPort && uri.port > 0 && uri.port <= 65535;
+}
+
+bool _isValidIpv4Address(String host) {
+  final octets = host.split('.');
+  if (octets.length != 4) return false;
+  for (final octet in octets) {
+    if (!RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(octet)) return false;
+    if (int.parse(octet) > 255) return false;
+  }
+  return true;
+}
+
+/// Empty means DHCP; otherwise accepts an IPv4 address or IPv4/prefix.
+bool isEasyTierIpv4Option(String value) {
+  final trimmed = value.trim();
+  if (trimmed.isEmpty) return true;
+  final parts = trimmed.split('/');
+  if (parts.length > 2 || !_isValidIpv4Address(parts[0])) return false;
+  if (parts.length == 2) {
+    return RegExp(r'^([1-9]|[12][0-9]|3[0-2])$').hasMatch(parts[1]);
+  }
+  return true;
 }
 
 ({int address, int prefix})? _parseEasyTierCidr(String value) {
@@ -103,7 +126,9 @@ bool isEasyTierConfigValid(EasyTierProps props) =>
     props.networkSecret.trim().isNotEmpty &&
     props.peerUrls.isNotEmpty &&
     props.peerUrls.every(isEasyTierPeerUrl) &&
-    props.cidrs.every(isEasyTierCidr);
+    props.cidrs.every(isEasyTierCidr) &&
+    isEasyTierIpv4Option(props.ipv4) &&
+    isEasyTierZoneValid(props.tldDnsZone);
 
 ({List<String> active, List<String> blocked}) resolveEasyTierCidrs(
   EasyTierProps props, {

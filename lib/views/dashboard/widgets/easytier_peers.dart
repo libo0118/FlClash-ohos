@@ -1,4 +1,6 @@
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/easytier.dart';
+import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/config/easytier.dart';
@@ -36,11 +38,12 @@ class _EasyTierDashboardTileState extends ConsumerState<EasyTierDashboardTile> {
   @override
   Widget build(BuildContext context) {
     final vpn = ref.watch(ohosVpnRunningProvider);
+    final props = ref.watch(
+      appSettingProvider.select((state) => state.easyTier),
+    );
     return EasyTierIpTile(
-      state: ref.watch(easyTierRoutesProvider),
-      enabled: ref.watch(
-        appSettingProvider.select((state) => state.easyTier.enable),
-      ),
+      props: props,
+      enabled: props.enable,
       vpnRunning: vpn.isLoading || vpn.hasError ? null : vpn.value,
       pending: _pending,
       onChanged: _pending ? null : _change,
@@ -50,7 +53,7 @@ class _EasyTierDashboardTileState extends ConsumerState<EasyTierDashboardTile> {
 }
 
 class EasyTierIpTile extends StatelessWidget {
-  final EasyTierRoutesState state;
+  final EasyTierProps props;
   final bool enabled;
   final bool? vpnRunning;
   final bool pending;
@@ -59,7 +62,7 @@ class EasyTierIpTile extends StatelessWidget {
 
   const EasyTierIpTile({
     super.key,
-    required this.state,
+    required this.props,
     required this.enabled,
     required this.onTap,
     this.vpnRunning = true,
@@ -76,10 +79,9 @@ class EasyTierIpTile extends StatelessWidget {
     final status = switch (vpnRunning) {
       null => 'unknown',
       false => 'stopped',
-      true => state.peerStatus,
+      true => 'ready',
     };
-    final address = enabled && status == 'ready' ? state.virtualIpv4 : null;
-    final loading = enabled && (status == 'starting' || status == 'loading');
+    final displayValue = _displayValue(status);
     final subtitle = _subtitle(context, status);
     final figure = mobile
         ? (style: AppTextStyle.title1, top: 12.0)
@@ -106,9 +108,9 @@ class EasyTierIpTile extends StatelessWidget {
               DashboardIconButton(
                 glyph: AppGlyphs.copy,
                 tooltip: l10n.copy,
-                onPressed: address == null
+                onPressed: displayValue == null
                     ? null
-                    : () => copyToClipboard(context, address),
+                    : () => copyToClipboard(context, displayValue),
               ),
             ],
           ),
@@ -116,9 +118,7 @@ class EasyTierIpTile extends StatelessWidget {
           _buildAddressValue(
             context,
             minHeight: figure.style.leading * scale,
-            loading: loading,
-            address: address,
-            status: status,
+            value: displayValue,
             style: style,
           ),
           if (mobile) const SizedBox(height: 14) else const Spacer(),
@@ -128,40 +128,38 @@ class EasyTierIpTile extends StatelessWidget {
     );
   }
 
+  String? _displayValue(String status) {
+    if (!enabled || status != 'ready') return null;
+    final staticIpv4 = props.ipv4.trim();
+    if (staticIpv4.isNotEmpty) return staticIpv4.split('/').first;
+    final zone = normalizeEasyTierZone(props.tldDnsZone);
+    return '*.$zone';
+  }
+
   String _subtitle(BuildContext context, String status) {
     final l10n = context.appLocalizations;
     if (pending) return l10n.loading;
     if (!enabled) return l10n.easyTierDashboardDisabled;
-    if (status == 'loading') return l10n.loading;
     return easyTierStatusText(context, status);
   }
 
   Widget _buildAddressValue(
     BuildContext context, {
     required double minHeight,
-    required bool loading,
-    required String? address,
-    required String status,
+    required String? value,
     required TextStyle style,
   }) {
-    final l10n = context.appLocalizations;
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: minHeight),
       child: Align(
         alignment: AlignmentDirectional.centerStart,
-        child: loading
-            ? SkeletonText(width: 120, style: style)
-            : address != null
-            ? DashboardFitText(address, style: style)
+        child: value != null
+            ? DashboardFitText(value, style: style)
             : Text(
-                enabled && status == 'ready' ? l10n.easyTierPeerNoIpv4 : '—',
-                style: enabled && status == 'ready'
-                    ? AppTextStyle.subheadline
-                          .of(context)
-                          .copyWith(color: context.colorScheme.onSurfaceVariant)
-                    : style.copyWith(
-                        color: context.colorScheme.onSurfaceVariant,
-                      ),
+                '—',
+                style: style.copyWith(
+                  color: context.colorScheme.onSurfaceVariant,
+                ),
               ),
       ),
     );

@@ -97,3 +97,139 @@ index 0000000..1111111 100644
          };
          let events = &self.shared.events;
          let event = events.enabled().then(|| {
+diff --git a/crates/easytier-host/src/load.rs b/crates/easytier-host/src/load.rs
+index 0000000..1111111 100644
+--- a/crates/easytier-host/src/load.rs
++++ b/crates/easytier-host/src/load.rs
+@@ -25,7 +25,7 @@ const SPEC: concord_dylib::Spec = concord_dylib::Spec {
+     memfd_name: c"concord-easytier",
+ };
+ 
+-const WHERE: &str = if cfg!(target_os = "android") {
++const WHERE: &str = if cfg!(any(target_os = "android", target_env = "ohos")) {
+     "an easytier node needs it among the app's native libraries"
+ } else {
+     "an easytier node needs it next to Concord"
+@@ -84,7 +84,7 @@ enum Platform {
+     Other,
+ }
+ 
+-const PLATFORM: Platform = if cfg!(target_os = "android") {
++const PLATFORM: Platform = if cfg!(any(target_os = "android", target_env = "ohos")) {
+     Platform::Android
+ } else if cfg!(target_os = "windows") {
+     Platform::Windows
+@@ -163,7 +163,12 @@ enum Opened {
+ fn open(path: &Path, elevated: bool) -> Result<Opened, LoadError> {
+     // SAFETY: `path` is one of `candidates`: held to the pin of the library this build was made
+     // with, named by whoever runs a debug build, or the APK's own.
+-    let lib = match unsafe { concord_dylib::open(&SPEC, path, PINNED, elevated) }? {
++    let pin = if PLATFORM == Platform::Android {
++        None
++    } else {
++        PINNED
++    };
++    let lib = match unsafe { concord_dylib::open(&SPEC, path, pin, elevated) }? {
+         concord_dylib::Opened::Loaded(lib) => lib,
+         concord_dylib::Opened::Missing(why) => return Ok(Opened::Missing(why)),
+     };
+diff --git a/plugins/easytier/build.rs b/plugins/easytier/build.rs
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/plugins/easytier/build.rs
+@@ -0,0 +1,7 @@
++fn main() {
++    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("ohos") {
++        println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libconcord_easytier.so");
++        println!("cargo:rustc-cdylib-link-arg=-Wl,-z,defs");
++        println!("cargo:rustc-cdylib-link-arg=-Wl,--exclude-libs,ALL");
++    }
++}
+diff --git a/plugins/easytier/src/lib.rs b/plugins/easytier/src/lib.rs
+index 0000000..1111111 100644
+--- a/plugins/easytier/src/lib.rs
++++ b/plugins/easytier/src/lib.rs
+@@ -43,10 +43,19 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime, String> {
+     static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+     RUNTIME
+         .get_or_init(|| {
+-            tokio::runtime::Builder::new_multi_thread()
+-                .thread_name("concord-easytier")
+-                .enable_all()
+-                .build()
++            let mut builder = tokio::runtime::Builder::new_multi_thread();
++            builder.thread_name("concord-easytier").enable_all();
++            #[cfg(any(target_os = "android", target_env = "ohos"))]
++            {
++                let workers = std::env::var("CONCORD_EASYTIER_WORKERS")
++                    .ok()
++                    .and_then(|v| v.parse::<usize>().ok())
++                    .filter(|&n| n > 0)
++                    .unwrap_or(2);
++                builder.worker_threads(workers);
++            }
++            builder
++                .build()
+                 .map_err(|err| format!("the EasyTier runtime could not start: {err}"))
+         })
+         .as_ref()
+diff --git a/plugins/easytier/src/instance.rs b/plugins/easytier/src/instance.rs
+index 0000000..1111111 100644
+--- a/plugins/easytier/src/instance.rs
++++ b/plugins/easytier/src/instance.rs
+@@ -29,8 +29,13 @@ type Inner = CoreInstance<ConnectorHostAdapter<Host, Environment>>;
+ const PACKET_QUEUE: usize = 128;
+ 
+-/// How often the route table is compared with what Concord last got; easytier-core raises no
+-/// event for a route learned from another peer.
+-const PEERS_INTERVAL: Duration = Duration::from_secs(1);
++/// Adaptive polling intervals for the peer/route table; easytier-core raises no event for a route
++/// learned from another peer, so we poll faster right after startup or topology changes and back
++/// off when steady to reduce mobile wakeup power.
++const PEERS_FAST_INTERVAL: Duration = Duration::from_secs(3);
++const PEERS_STEADY_INTERVAL: Duration = Duration::from_secs(15);
++const PEERS_IDLE_INTERVAL: Duration = Duration::from_secs(30);
++const PEERS_WARMUP: Duration = Duration::from_secs(30);
++const PEERS_IDLE_AFTER_UNCHANGED: u32 = 4;
+ 
+ #[derive(Clone)]
+ struct Tasks {
+@@ -187,22 +192,33 @@ async fn run(core: Arc<Core>, instance: Arc<Inner>, tasks: Tasks) {
+ async fn report_peers(core: Arc<Core>, instance: Arc<Inner>) {
+     let mut reported = String::new();
+-    let mut tick = tokio::time::interval(PEERS_INTERVAL);
+-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
++    let started = tokio::time::Instant::now();
++    let mut unchanged: u32 = 0;
+     loop {
+-        tick.tick().await;
+         let own = instance.node_snapshot().await;
+         let mut peers = String::new();
+         if let Some(inet) = own.ipv4_addr {
+             line(&mut peers, inet.address(), &own.hostname);
+         }
+         for route in instance.route_snapshots().await {
+             if let Some(addr) = route.ipv4_addr.and_then(|inet| inet.address) {
+                 line(&mut peers, Ipv4Addr::from(addr.addr), &route.hostname);
+             }
+         }
+-        if peers != reported {
++        let changed = peers != reported;
++        if changed {
+             core.event(abi::EVENT_PEERS, peers.as_bytes());
+             reported = peers;
++            unchanged = 0;
++        } else {
++            unchanged = unchanged.saturating_add(1);
+         }
++        let delay = if changed || started.elapsed() < PEERS_WARMUP {
++            PEERS_FAST_INTERVAL
++        } else if unchanged >= PEERS_IDLE_AFTER_UNCHANGED {
++            PEERS_IDLE_INTERVAL
++        } else {
++            PEERS_STEADY_INTERVAL
++        };
++        tokio::time::sleep(delay).await;
+     }
+ }

@@ -31,7 +31,7 @@ Future<void> updateEasyTierSettings(
   BuildContext context,
   WidgetRef ref, {
   bool? enable,
-  bool? ipv6,
+  EasyTierProps Function(EasyTierProps current)? patch,
 }) async {
   final l10n = context.appLocalizations;
   if (ref.read(isStartProvider)) {
@@ -39,8 +39,8 @@ Future<void> updateEasyTierSettings(
     return;
   }
   var props = ref.read(appSettingProvider).easyTier;
-  if (ipv6 != null) {
-    props = props.copyWith(ipv6: ipv6);
+  if (patch != null) {
+    props = patch(props);
   } else if (enable == null || (enable && !isEasyTierConfigValid(props))) {
     final result = await showFormSheet<EasyTierProps>(
       context: context,
@@ -54,17 +54,6 @@ Future<void> updateEasyTierSettings(
     props = props.copyWith(enable: enable);
   }
   if (props.enable) {
-    final patch = ref.read(patchClashConfigProvider);
-    if ([
-      patch.mixedPort,
-      patch.port,
-      patch.socksPort,
-      patch.redirPort,
-      patch.tproxyPort,
-    ].contains(easyTierSocksPort)) {
-      dialogs.showBanner(l10n.portConflictTip, level: BannerLevel.warning);
-      return;
-    }
     ref
         .read(vpnSettingProvider.notifier)
         .update((state) => state.copyWith(enable: true));
@@ -88,13 +77,7 @@ class EasyTierSettings extends ConsumerWidget {
     final props = ref.watch(
       appSettingProvider.select((state) => state.easyTier),
     );
-    final routes = ref.watch(easyTierRoutesProvider);
-    final routeStatus = switch (routes.status) {
-      'starting' => l10n.easyTierRoutesStarting,
-      'ready' => l10n.easyTierRoutesReady,
-      'stopped' => l10n.easyTierRoutesStopped,
-      _ => l10n.easyTierPeersUnavailableHint,
-    };
+    final zone = normalizeEasyTierZone(props.tldDnsZone);
     return Column(
       children: [
         generateSection(
@@ -120,34 +103,61 @@ class EasyTierSettings extends ConsumerWidget {
         generateSection(
           items: [
             ConfigToggleItem(
-              title: (l) => l.easyTierIpv6,
+              title: (l) => 'Latency first',
               selector: appSettingProvider.select(
-                (state) => state.easyTier.ipv6,
+                (state) => state.easyTier.latencyFirst,
               ),
-              onChanged: (ref, value) =>
-                  updateEasyTierSettings(context, ref, ipv6: value),
+              onChanged: (ref, value) => updateEasyTierSettings(
+                context,
+                ref,
+                patch: (p) => p.copyWith(latencyFirst: value),
+              ),
+            ),
+            ConfigToggleItem(
+              title: (l) => 'Disable P2P',
+              selector: appSettingProvider.select(
+                (state) => state.easyTier.disableP2p,
+              ),
+              onChanged: (ref, value) => updateEasyTierSettings(
+                context,
+                ref,
+                patch: (p) => p.copyWith(disableP2p: value),
+              ),
+            ),
+            ConfigToggleItem(
+              title: (l) => 'Private mode',
+              selector: appSettingProvider.select(
+                (state) => state.easyTier.privateMode,
+              ),
+              onChanged: (ref, value) => updateEasyTierSettings(
+                context,
+                ref,
+                patch: (p) => p.copyWith(privateMode: value),
+              ),
             ),
           ],
-          footer: l10n.easyTierIpv6Description,
         ),
         if (props.enable)
           generateSection(
-            title: l10n.easyTierLearnedCidrs,
+            title: l10n.easyTierCidrs,
             items: [
               ListItem(
+                title: Text(l10n.domain),
+                subtitle: SelectableText('*.$zone'),
+              ),
+              if (props.dialerProxy.trim().isNotEmpty)
+                ListItem(
+                  title: Text(l10n.dialerProxy),
+                  subtitle: SelectableText(props.dialerProxy.trim()),
+                ),
+              ListItem(
                 title: SelectableText(
-                  routes.activeCidrs.isEmpty
+                  props.cidrs.isEmpty
                       ? l10n.easyTierRoutesEmpty
-                      : routes.activeCidrs.join('\n'),
+                      : props.cidrs.join('\n'),
                 ),
               ),
-              if (routes.blockedCidrs.isNotEmpty)
-                ListItem(
-                  title: Text(l10n.easyTierBlockedCidrs),
-                  subtitle: SelectableText(routes.blockedCidrs.join('\n')),
-                ),
             ],
-            footer: routeStatus,
           ),
       ],
     );
@@ -171,6 +181,10 @@ class _EasyTierConfigurationDialogState
   late final TextEditingController _secret;
   late final TextEditingController _peers;
   late final TextEditingController _cidrs;
+  late final TextEditingController _hostname;
+  late final TextEditingController _ipv4;
+  late final TextEditingController _zone;
+  late final TextEditingController _dialerProxy;
 
   @override
   void initState() {
@@ -179,6 +193,10 @@ class _EasyTierConfigurationDialogState
     _secret = TextEditingController(text: widget.props.networkSecret);
     _peers = TextEditingController(text: widget.props.peerUrls.join('\n'));
     _cidrs = TextEditingController(text: widget.props.cidrs.join('\n'));
+    _hostname = TextEditingController(text: widget.props.hostname);
+    _ipv4 = TextEditingController(text: widget.props.ipv4);
+    _zone = TextEditingController(text: widget.props.tldDnsZone);
+    _dialerProxy = TextEditingController(text: widget.props.dialerProxy);
   }
 
   @override
@@ -187,6 +205,10 @@ class _EasyTierConfigurationDialogState
     _secret.dispose();
     _peers.dispose();
     _cidrs.dispose();
+    _hostname.dispose();
+    _ipv4.dispose();
+    _zone.dispose();
+    _dialerProxy.dispose();
     super.dispose();
   }
 
@@ -202,6 +224,10 @@ class _EasyTierConfigurationDialogState
         ? l10n.easyTierInvalidPeers
         : !cidrs.every(isEasyTierCidr)
         ? l10n.easyTierInvalidCidrs
+        : !isEasyTierIpv4Option(_ipv4.text)
+        ? l10n.easyTierInvalidCidrs
+        : !isEasyTierZoneValid(_zone.text)
+        ? '${l10n.domain}: $defaultEasyTierZone'
         : null;
     if (error != null) {
       setState(() => _error = error);
@@ -214,6 +240,10 @@ class _EasyTierConfigurationDialogState
         networkSecret: _secret.text,
         peerUrls: peers,
         cidrs: cidrs,
+        hostname: _hostname.text.trim(),
+        ipv4: _ipv4.text.trim(),
+        tldDnsZone: normalizeEasyTierZone(_zone.text),
+        dialerProxy: _dialerProxy.text.trim(),
       ),
     );
   }
@@ -226,28 +256,7 @@ class _EasyTierConfigurationDialogState
       onSave: _save,
       error: _error,
       children: [
-        generateSection(
-          items: [
-            FormRow(
-              title: l10n.easyTierNetworkName,
-              trailing: FormRowTextField(
-                controller: _name,
-                autocorrect: false,
-                inputFormatters: TextInputLimits.limit(128),
-                textInputAction: TextInputAction.next,
-              ),
-            ),
-            FormRow(
-              title: l10n.easyTierNetworkSecret,
-              trailing: FormRowSecretTextField(
-                controller: _secret,
-                inputFormatters: TextInputLimits.limit(256),
-                textInputAction: TextInputAction.next,
-              ),
-            ),
-          ],
-          footer: l10n.easyTierConfigureHint,
-        ),
+        _buildIdentitySection(context),
         generateSection(
           title: l10n.easyTierPeerUrls,
           items: [
@@ -257,11 +266,13 @@ class _EasyTierConfigurationDialogState
                 autocorrect: false,
                 maxLines: null,
                 decoration: const InputDecoration.collapsed(
-                  hintText: 'tcp://vpn.example.com:11010',
+                  hintText:
+                      'tcp://vpn.example.com:11010\nudp://vpn.example.com:11010',
                 ),
               ),
             ),
           ],
+          footer: 'Concord native EasyTier supports tcp:// and udp:// peers.',
         ),
         generateSection(
           title: l10n.easyTierCidrs,
@@ -277,6 +288,81 @@ class _EasyTierConfigurationDialogState
               ),
             ),
           ],
+        ),
+        _buildAdvancedSection(context),
+      ],
+    );
+  }
+
+  Widget _buildIdentitySection(BuildContext context) {
+    final l10n = context.appLocalizations;
+    return generateSection(
+      items: [
+        FormRow(
+          title: l10n.easyTierNetworkName,
+          trailing: FormRowTextField(
+            controller: _name,
+            autocorrect: false,
+            inputFormatters: TextInputLimits.limit(128),
+            textInputAction: TextInputAction.next,
+          ),
+        ),
+        FormRow(
+          title: l10n.easyTierNetworkSecret,
+          trailing: FormRowSecretTextField(
+            controller: _secret,
+            inputFormatters: TextInputLimits.limit(256),
+            textInputAction: TextInputAction.next,
+          ),
+        ),
+      ],
+      footer: l10n.easyTierConfigureHint,
+    );
+  }
+
+  Widget _buildAdvancedSection(BuildContext context) {
+    final l10n = context.appLocalizations;
+    return generateSection(
+      items: [
+        FormRow(
+          title: l10n.hostname,
+          trailing: FormRowTextField(
+            controller: _hostname,
+            autocorrect: false,
+            hintText: 'FlClash-ohos',
+            inputFormatters: TextInputLimits.limit(64),
+            textInputAction: TextInputAction.next,
+          ),
+        ),
+        FormRow(
+          title: 'IPv4',
+          trailing: FormRowTextField(
+            controller: _ipv4,
+            autocorrect: false,
+            hintText: 'DHCP',
+            inputFormatters: TextInputLimits.limit(32),
+            textInputAction: TextInputAction.next,
+          ),
+        ),
+        FormRow(
+          title: l10n.domain,
+          trailing: FormRowTextField(
+            controller: _zone,
+            autocorrect: false,
+            hintText: defaultEasyTierZone,
+            inputFormatters: TextInputLimits.limit(64),
+            textInputAction: TextInputAction.next,
+          ),
+        ),
+        FormRow(
+          title: l10n.dialerProxy,
+          trailing: FormRowTextField(
+            controller: _dialerProxy,
+            autocorrect: false,
+            hintText: l10n.none,
+            inputFormatters: TextInputLimits.limit(128),
+            textInputAction: TextInputAction.done,
+          ),
         ),
       ],
     );
