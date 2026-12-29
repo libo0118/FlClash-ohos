@@ -25,6 +25,10 @@ const _allowed = {
   // state from the platform channel for the whole run.
   'lib/plugins/app.dart#floatingKeyboard',
   'lib/plugins/app.dart#_networkChanges',
+  // `Service` is the process-wide Android/OHOS singleton; its broadcast
+  // controllers relay EasyTier route updates and native logs for the whole run.
+  'lib/plugins/service.dart#_easyTierRoutesController',
+  'lib/plugins/service.dart#_nativeLogsController',
   // `Window` is the process-wide desktop window singleton; the notifier tracks
   // whether it is shown for the whole run.
   'lib/common/window.dart#_shown',

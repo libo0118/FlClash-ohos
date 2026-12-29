@@ -160,8 +160,20 @@ const List<DashboardWidget> androidDefaultDashboardWidgets = [
   DashboardWidget.proxyGroups,
 ];
 
+const List<DashboardWidget> ohosDefaultDashboardWidgets = [
+  DashboardWidget.currentOutbound,
+  DashboardWidget.networkSpeed,
+  DashboardWidget.outboundMode,
+  DashboardWidget.vpnButton,
+  DashboardWidget.easyTier,
+  DashboardWidget.profiles,
+  DashboardWidget.proxyGroups,
+];
+
 /// The field default keeps the shared list because it must be const.
-final List<DashboardWidget> platformDefaultDashboardWidgets = system.isAndroid
+final List<DashboardWidget> platformDefaultDashboardWidgets = system.isOhos
+    ? ohosDefaultDashboardWidgets
+    : system.isAndroid
     ? androidDefaultDashboardWidgets
     : defaultDashboardWidgets;
 
@@ -344,6 +356,7 @@ abstract class AppSettingProps with _$AppSettingProps {
     @Default({}) Map<String, Map<String, double>> tableColumnWidths,
     @Default(UsagePeriod.day) UsagePeriod usagePeriod,
     @Default(RequestsViewProps()) RequestsViewProps requestsView,
+    @Default(EasyTierProps()) EasyTierProps easyTier,
   }) = _AppSettingProps;
 
   factory AppSettingProps.fromJson(Map<String, Object?> json) =>
@@ -355,6 +368,21 @@ abstract class AppSettingProps with _$AppSettingProps {
     }
     return decodeSalvaging('app settings', json, AppSettingProps.fromJson);
   }
+}
+
+@freezed
+abstract class EasyTierProps with _$EasyTierProps {
+  const factory EasyTierProps({
+    @Default(false) bool enable,
+    @Default(false) bool ipv6,
+    @Default('') String networkName,
+    @Default('') String networkSecret,
+    @Default([]) List<String> peerUrls,
+    @Default([]) List<String> cidrs,
+  }) = _EasyTierProps;
+
+  factory EasyTierProps.fromJson(Map<String, Object?> json) =>
+      _$EasyTierPropsFromJson(json);
 }
 
 @freezed
@@ -719,6 +747,7 @@ abstract class Config with _$Config {
     @Default(defaultClashConfig) PatchClashConfig patchClashConfig,
     @Default([]) List<String> excludeSSIDs,
     @Default(defaultTailscale) Tailscale tailscale,
+    @Default({}) Map<String, String> definedPackages,
   }) = _Config;
 
   factory Config.fromJson(Map<String, Object?> json) =>

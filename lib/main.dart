@@ -40,7 +40,9 @@ void main() {
         });
       };
       try {
-        await RustLib.init();
+        if (!system.isOhos) {
+          await RustLib.init();
+        }
         final version = await system.init(() => app!.getDeviceInfo());
         final container = await bootstrap.init(version);
         await FlClashHttpOverrides.trustCoreRoots();
@@ -69,7 +71,8 @@ Widget guardedRoot(Widget app) => HeldEscapeGuard(child: app);
 @visibleForTesting
 Widget buildAppRoot(ProviderContainer container) {
   if (defaultTargetPlatform == TargetPlatform.android ||
-      defaultTargetPlatform == TargetPlatform.iOS) {
+      defaultTargetPlatform == TargetPlatform.iOS ||
+      system.isOhos) {
     final dispatcher = WidgetsBinding.instance.platformDispatcher;
     final view = dispatcher.implicitView ?? dispatcher.views.firstOrNull;
     if (view != null &&

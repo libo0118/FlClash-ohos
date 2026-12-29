@@ -4739,7 +4739,7 @@ as String?,
 mixin _$SharedState {
 
  VpnOptions? get vpnOptions; String get stopTip; String get startTip; String get currentProfileName; String get stopText; bool get onlyStatisticsProxy; bool get showStopAction; bool get mitm;/// Where the controller listens, empty when it is closed, for Android's replay.
- String get externalController; bool get externalControllerCors;
+ String get externalController; bool get externalControllerCors; bool get openLogs;
 /// Create a copy of SharedState
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -4753,20 +4753,20 @@ $SharedStateCopyWith<SharedState> get copyWith => _$SharedStateCopyWithImpl<Shar
 @override
 bool operator ==(Object other) {
   final _this = this as SharedState;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SharedState&&(identical(other.vpnOptions, _this.vpnOptions) || other.vpnOptions == _this.vpnOptions)&&(identical(other.stopTip, _this.stopTip) || other.stopTip == _this.stopTip)&&(identical(other.startTip, _this.startTip) || other.startTip == _this.startTip)&&(identical(other.currentProfileName, _this.currentProfileName) || other.currentProfileName == _this.currentProfileName)&&(identical(other.stopText, _this.stopText) || other.stopText == _this.stopText)&&(identical(other.onlyStatisticsProxy, _this.onlyStatisticsProxy) || other.onlyStatisticsProxy == _this.onlyStatisticsProxy)&&(identical(other.showStopAction, _this.showStopAction) || other.showStopAction == _this.showStopAction)&&(identical(other.mitm, _this.mitm) || other.mitm == _this.mitm)&&(identical(other.externalController, _this.externalController) || other.externalController == _this.externalController)&&(identical(other.externalControllerCors, _this.externalControllerCors) || other.externalControllerCors == _this.externalControllerCors));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is SharedState&&(identical(other.vpnOptions, _this.vpnOptions) || other.vpnOptions == _this.vpnOptions)&&(identical(other.stopTip, _this.stopTip) || other.stopTip == _this.stopTip)&&(identical(other.startTip, _this.startTip) || other.startTip == _this.startTip)&&(identical(other.currentProfileName, _this.currentProfileName) || other.currentProfileName == _this.currentProfileName)&&(identical(other.stopText, _this.stopText) || other.stopText == _this.stopText)&&(identical(other.onlyStatisticsProxy, _this.onlyStatisticsProxy) || other.onlyStatisticsProxy == _this.onlyStatisticsProxy)&&(identical(other.showStopAction, _this.showStopAction) || other.showStopAction == _this.showStopAction)&&(identical(other.mitm, _this.mitm) || other.mitm == _this.mitm)&&(identical(other.externalController, _this.externalController) || other.externalController == _this.externalController)&&(identical(other.externalControllerCors, _this.externalControllerCors) || other.externalControllerCors == _this.externalControllerCors)&&(identical(other.openLogs, _this.openLogs) || other.openLogs == _this.openLogs));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as SharedState;
-  return Object.hash(runtimeType,_this.vpnOptions,_this.stopTip,_this.startTip,_this.currentProfileName,_this.stopText,_this.onlyStatisticsProxy,_this.showStopAction,_this.mitm,_this.externalController,_this.externalControllerCors);
+  return Object.hash(runtimeType,_this.vpnOptions,_this.stopTip,_this.startTip,_this.currentProfileName,_this.stopText,_this.onlyStatisticsProxy,_this.showStopAction,_this.mitm,_this.externalController,_this.externalControllerCors,_this.openLogs);
 }
 
 @override
 String toString() {
   final _this = this as SharedState;
-  return 'SharedState(vpnOptions: ${_this.vpnOptions}, stopTip: ${_this.stopTip}, startTip: ${_this.startTip}, currentProfileName: ${_this.currentProfileName}, stopText: ${_this.stopText}, onlyStatisticsProxy: ${_this.onlyStatisticsProxy}, showStopAction: ${_this.showStopAction}, mitm: ${_this.mitm}, externalController: ${_this.externalController}, externalControllerCors: ${_this.externalControllerCors})';
+  return 'SharedState(vpnOptions: ${_this.vpnOptions}, stopTip: ${_this.stopTip}, startTip: ${_this.startTip}, currentProfileName: ${_this.currentProfileName}, stopText: ${_this.stopText}, onlyStatisticsProxy: ${_this.onlyStatisticsProxy}, showStopAction: ${_this.showStopAction}, mitm: ${_this.mitm}, externalController: ${_this.externalController}, externalControllerCors: ${_this.externalControllerCors}, openLogs: ${_this.openLogs})';
 }
 
 
@@ -4777,7 +4777,7 @@ abstract mixin class $SharedStateCopyWith<$Res>  {
   factory $SharedStateCopyWith(SharedState value, $Res Function(SharedState) _then) = _$SharedStateCopyWithImpl;
 @useResult
 $Res call({
- VpnOptions? vpnOptions, String stopTip, String startTip, String currentProfileName, String stopText, bool onlyStatisticsProxy, bool showStopAction, bool mitm, String externalController, bool externalControllerCors
+ VpnOptions? vpnOptions, String stopTip, String startTip, String currentProfileName, String stopText, bool onlyStatisticsProxy, bool showStopAction, bool mitm, String externalController, bool externalControllerCors, bool openLogs
 });
 
 
@@ -4794,7 +4794,7 @@ class _$SharedStateCopyWithImpl<$Res>
 
 /// Create a copy of SharedState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? vpnOptions = freezed,Object? stopTip = null,Object? startTip = null,Object? currentProfileName = null,Object? stopText = null,Object? onlyStatisticsProxy = null,Object? showStopAction = null,Object? mitm = null,Object? externalController = null,Object? externalControllerCors = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? vpnOptions = freezed,Object? stopTip = null,Object? startTip = null,Object? currentProfileName = null,Object? stopText = null,Object? onlyStatisticsProxy = null,Object? showStopAction = null,Object? mitm = null,Object? externalController = null,Object? externalControllerCors = null,Object? openLogs = null,}) {
   return _then(SharedState(
 vpnOptions: freezed == vpnOptions ? _self.vpnOptions : vpnOptions // ignore: cast_nullable_to_non_nullable
 as VpnOptions?,stopTip: null == stopTip ? _self.stopTip : stopTip // ignore: cast_nullable_to_non_nullable
@@ -4806,6 +4806,7 @@ as bool,showStopAction: null == showStopAction ? _self.showStopAction : showStop
 as bool,mitm: null == mitm ? _self.mitm : mitm // ignore: cast_nullable_to_non_nullable
 as bool,externalController: null == externalController ? _self.externalController : externalController // ignore: cast_nullable_to_non_nullable
 as String,externalControllerCors: null == externalControllerCors ? _self.externalControllerCors : externalControllerCors // ignore: cast_nullable_to_non_nullable
+as bool,openLogs: null == openLogs ? _self.openLogs : openLogs // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }
@@ -4903,10 +4904,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( VpnOptions? vpnOptions,  String stopTip,  String startTip,  String currentProfileName,  String stopText,  bool onlyStatisticsProxy,  bool showStopAction,  bool mitm,  String externalController,  bool externalControllerCors)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( VpnOptions? vpnOptions,  String stopTip,  String startTip,  String currentProfileName,  String stopText,  bool onlyStatisticsProxy,  bool showStopAction,  bool mitm,  String externalController,  bool externalControllerCors,  bool openLogs)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _SharedState() when $default != null:
-return $default(_that.vpnOptions,_that.stopTip,_that.startTip,_that.currentProfileName,_that.stopText,_that.onlyStatisticsProxy,_that.showStopAction,_that.mitm,_that.externalController,_that.externalControllerCors);case _:
+return $default(_that.vpnOptions,_that.stopTip,_that.startTip,_that.currentProfileName,_that.stopText,_that.onlyStatisticsProxy,_that.showStopAction,_that.mitm,_that.externalController,_that.externalControllerCors,_that.openLogs);case _:
   return orElse();
 
 }
@@ -4924,10 +4925,10 @@ return $default(_that.vpnOptions,_that.stopTip,_that.startTip,_that.currentProfi
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( VpnOptions? vpnOptions,  String stopTip,  String startTip,  String currentProfileName,  String stopText,  bool onlyStatisticsProxy,  bool showStopAction,  bool mitm,  String externalController,  bool externalControllerCors)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( VpnOptions? vpnOptions,  String stopTip,  String startTip,  String currentProfileName,  String stopText,  bool onlyStatisticsProxy,  bool showStopAction,  bool mitm,  String externalController,  bool externalControllerCors,  bool openLogs)  $default,) {final _that = this;
 switch (_that) {
 case _SharedState():
-return $default(_that.vpnOptions,_that.stopTip,_that.startTip,_that.currentProfileName,_that.stopText,_that.onlyStatisticsProxy,_that.showStopAction,_that.mitm,_that.externalController,_that.externalControllerCors);case _:
+return $default(_that.vpnOptions,_that.stopTip,_that.startTip,_that.currentProfileName,_that.stopText,_that.onlyStatisticsProxy,_that.showStopAction,_that.mitm,_that.externalController,_that.externalControllerCors,_that.openLogs);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -4944,10 +4945,10 @@ return $default(_that.vpnOptions,_that.stopTip,_that.startTip,_that.currentProfi
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( VpnOptions? vpnOptions,  String stopTip,  String startTip,  String currentProfileName,  String stopText,  bool onlyStatisticsProxy,  bool showStopAction,  bool mitm,  String externalController,  bool externalControllerCors)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( VpnOptions? vpnOptions,  String stopTip,  String startTip,  String currentProfileName,  String stopText,  bool onlyStatisticsProxy,  bool showStopAction,  bool mitm,  String externalController,  bool externalControllerCors,  bool openLogs)?  $default,) {final _that = this;
 switch (_that) {
 case _SharedState() when $default != null:
-return $default(_that.vpnOptions,_that.stopTip,_that.startTip,_that.currentProfileName,_that.stopText,_that.onlyStatisticsProxy,_that.showStopAction,_that.mitm,_that.externalController,_that.externalControllerCors);case _:
+return $default(_that.vpnOptions,_that.stopTip,_that.startTip,_that.currentProfileName,_that.stopText,_that.onlyStatisticsProxy,_that.showStopAction,_that.mitm,_that.externalController,_that.externalControllerCors,_that.openLogs);case _:
   return null;
 
 }
@@ -4959,7 +4960,7 @@ return $default(_that.vpnOptions,_that.stopTip,_that.startTip,_that.currentProfi
 @JsonSerializable()
 
 class _SharedState implements SharedState {
-  const _SharedState({this.vpnOptions, required this.stopTip, required this.startTip, required this.currentProfileName, required this.stopText, required this.onlyStatisticsProxy, this.showStopAction = true, this.mitm = false, this.externalController = '', this.externalControllerCors = false});
+  const _SharedState({this.vpnOptions, required this.stopTip, required this.startTip, required this.currentProfileName, required this.stopText, required this.onlyStatisticsProxy, this.showStopAction = true, this.mitm = false, this.externalController = '', this.externalControllerCors = false, this.openLogs = false});
   factory _SharedState.fromJson(Map<String, dynamic> json) => _$SharedStateFromJson(json);
 
 @override final  VpnOptions? vpnOptions;
@@ -4973,6 +4974,7 @@ class _SharedState implements SharedState {
 /// Where the controller listens, empty when it is closed, for Android's replay.
 @override@JsonKey() final  String externalController;
 @override@JsonKey() final  bool externalControllerCors;
+@override@JsonKey() final  bool openLogs;
 
 /// Create a copy of SharedState
 /// with the given fields replaced by the non-null parameter values.
@@ -4987,18 +4989,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SharedState&&(identical(other.vpnOptions, vpnOptions) || other.vpnOptions == vpnOptions)&&(identical(other.stopTip, stopTip) || other.stopTip == stopTip)&&(identical(other.startTip, startTip) || other.startTip == startTip)&&(identical(other.currentProfileName, currentProfileName) || other.currentProfileName == currentProfileName)&&(identical(other.stopText, stopText) || other.stopText == stopText)&&(identical(other.onlyStatisticsProxy, onlyStatisticsProxy) || other.onlyStatisticsProxy == onlyStatisticsProxy)&&(identical(other.showStopAction, showStopAction) || other.showStopAction == showStopAction)&&(identical(other.mitm, mitm) || other.mitm == mitm)&&(identical(other.externalController, externalController) || other.externalController == externalController)&&(identical(other.externalControllerCors, externalControllerCors) || other.externalControllerCors == externalControllerCors));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SharedState&&(identical(other.vpnOptions, vpnOptions) || other.vpnOptions == vpnOptions)&&(identical(other.stopTip, stopTip) || other.stopTip == stopTip)&&(identical(other.startTip, startTip) || other.startTip == startTip)&&(identical(other.currentProfileName, currentProfileName) || other.currentProfileName == currentProfileName)&&(identical(other.stopText, stopText) || other.stopText == stopText)&&(identical(other.onlyStatisticsProxy, onlyStatisticsProxy) || other.onlyStatisticsProxy == onlyStatisticsProxy)&&(identical(other.showStopAction, showStopAction) || other.showStopAction == showStopAction)&&(identical(other.mitm, mitm) || other.mitm == mitm)&&(identical(other.externalController, externalController) || other.externalController == externalController)&&(identical(other.externalControllerCors, externalControllerCors) || other.externalControllerCors == externalControllerCors)&&(identical(other.openLogs, openLogs) || other.openLogs == openLogs));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,vpnOptions,stopTip,startTip,currentProfileName,stopText,onlyStatisticsProxy,showStopAction,mitm,externalController,externalControllerCors);
+    return Object.hash(runtimeType,vpnOptions,stopTip,startTip,currentProfileName,stopText,onlyStatisticsProxy,showStopAction,mitm,externalController,externalControllerCors,openLogs);
 }
 
 @override
 String toString() {
-    return 'SharedState(vpnOptions: $vpnOptions, stopTip: $stopTip, startTip: $startTip, currentProfileName: $currentProfileName, stopText: $stopText, onlyStatisticsProxy: $onlyStatisticsProxy, showStopAction: $showStopAction, mitm: $mitm, externalController: $externalController, externalControllerCors: $externalControllerCors)';
+    return 'SharedState(vpnOptions: $vpnOptions, stopTip: $stopTip, startTip: $startTip, currentProfileName: $currentProfileName, stopText: $stopText, onlyStatisticsProxy: $onlyStatisticsProxy, showStopAction: $showStopAction, mitm: $mitm, externalController: $externalController, externalControllerCors: $externalControllerCors, openLogs: $openLogs)';
 }
 
 
@@ -5009,7 +5011,7 @@ abstract mixin class _$SharedStateCopyWith<$Res> implements $SharedStateCopyWith
   factory _$SharedStateCopyWith(_SharedState value, $Res Function(_SharedState) _then) = __$SharedStateCopyWithImpl;
 @override @useResult
 $Res call({
- VpnOptions? vpnOptions, String stopTip, String startTip, String currentProfileName, String stopText, bool onlyStatisticsProxy, bool showStopAction, bool mitm, String externalController, bool externalControllerCors
+ VpnOptions? vpnOptions, String stopTip, String startTip, String currentProfileName, String stopText, bool onlyStatisticsProxy, bool showStopAction, bool mitm, String externalController, bool externalControllerCors, bool openLogs
 });
 
 
@@ -5026,7 +5028,7 @@ class __$SharedStateCopyWithImpl<$Res>
 
 /// Create a copy of SharedState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? vpnOptions = freezed,Object? stopTip = null,Object? startTip = null,Object? currentProfileName = null,Object? stopText = null,Object? onlyStatisticsProxy = null,Object? showStopAction = null,Object? mitm = null,Object? externalController = null,Object? externalControllerCors = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? vpnOptions = freezed,Object? stopTip = null,Object? startTip = null,Object? currentProfileName = null,Object? stopText = null,Object? onlyStatisticsProxy = null,Object? showStopAction = null,Object? mitm = null,Object? externalController = null,Object? externalControllerCors = null,Object? openLogs = null,}) {
   return _then(_SharedState(
 vpnOptions: freezed == vpnOptions ? _self.vpnOptions : vpnOptions // ignore: cast_nullable_to_non_nullable
 as VpnOptions?,stopTip: null == stopTip ? _self.stopTip : stopTip // ignore: cast_nullable_to_non_nullable
@@ -5038,6 +5040,7 @@ as bool,showStopAction: null == showStopAction ? _self.showStopAction : showStop
 as bool,mitm: null == mitm ? _self.mitm : mitm // ignore: cast_nullable_to_non_nullable
 as bool,externalController: null == externalController ? _self.externalController : externalController // ignore: cast_nullable_to_non_nullable
 as String,externalControllerCors: null == externalControllerCors ? _self.externalControllerCors : externalControllerCors // ignore: cast_nullable_to_non_nullable
+as bool,openLogs: null == openLogs ? _self.openLogs : openLogs // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }
@@ -5060,7 +5063,7 @@ $VpnOptionsCopyWith<$Res>? get vpnOptions {
 /// @nodoc
 mixin _$ConfigInputs {
 
- PatchClashConfig get patchConfig; bool get appendSystemDns; bool get bypassPrivateRoute; AuthenticationProps get authentication; Tailscale get tailscale;
+ PatchClashConfig get patchConfig; bool get appendSystemDns; bool get bypassPrivateRoute; AuthenticationProps get authentication; Tailscale get tailscale; EasyTierProps get easyTier; List<String> get easyTierLearnedCidrs; List<String> get easyTierBlockedCidrs;
 /// Create a copy of ConfigInputs
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -5072,20 +5075,20 @@ $ConfigInputsCopyWith<ConfigInputs> get copyWith => _$ConfigInputsCopyWithImpl<C
 @override
 bool operator ==(Object other) {
   final _this = this as ConfigInputs;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ConfigInputs&&(identical(other.patchConfig, _this.patchConfig) || other.patchConfig == _this.patchConfig)&&(identical(other.appendSystemDns, _this.appendSystemDns) || other.appendSystemDns == _this.appendSystemDns)&&(identical(other.bypassPrivateRoute, _this.bypassPrivateRoute) || other.bypassPrivateRoute == _this.bypassPrivateRoute)&&(identical(other.authentication, _this.authentication) || other.authentication == _this.authentication)&&(identical(other.tailscale, _this.tailscale) || other.tailscale == _this.tailscale));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ConfigInputs&&(identical(other.patchConfig, _this.patchConfig) || other.patchConfig == _this.patchConfig)&&(identical(other.appendSystemDns, _this.appendSystemDns) || other.appendSystemDns == _this.appendSystemDns)&&(identical(other.bypassPrivateRoute, _this.bypassPrivateRoute) || other.bypassPrivateRoute == _this.bypassPrivateRoute)&&(identical(other.authentication, _this.authentication) || other.authentication == _this.authentication)&&(identical(other.tailscale, _this.tailscale) || other.tailscale == _this.tailscale)&&(identical(other.easyTier, _this.easyTier) || other.easyTier == _this.easyTier)&&const DeepCollectionEquality().equals(other.easyTierLearnedCidrs, _this.easyTierLearnedCidrs)&&const DeepCollectionEquality().equals(other.easyTierBlockedCidrs, _this.easyTierBlockedCidrs));
 }
 
 
 @override
 int get hashCode {
   final _this = this as ConfigInputs;
-  return Object.hash(runtimeType,_this.patchConfig,_this.appendSystemDns,_this.bypassPrivateRoute,_this.authentication,_this.tailscale);
+  return Object.hash(runtimeType,_this.patchConfig,_this.appendSystemDns,_this.bypassPrivateRoute,_this.authentication,_this.tailscale,_this.easyTier,const DeepCollectionEquality().hash(_this.easyTierLearnedCidrs),const DeepCollectionEquality().hash(_this.easyTierBlockedCidrs));
 }
 
 @override
 String toString() {
   final _this = this as ConfigInputs;
-  return 'ConfigInputs(patchConfig: ${_this.patchConfig}, appendSystemDns: ${_this.appendSystemDns}, bypassPrivateRoute: ${_this.bypassPrivateRoute}, authentication: ${_this.authentication}, tailscale: ${_this.tailscale})';
+  return 'ConfigInputs(patchConfig: ${_this.patchConfig}, appendSystemDns: ${_this.appendSystemDns}, bypassPrivateRoute: ${_this.bypassPrivateRoute}, authentication: ${_this.authentication}, tailscale: ${_this.tailscale}, easyTier: ${_this.easyTier}, easyTierLearnedCidrs: ${_this.easyTierLearnedCidrs}, easyTierBlockedCidrs: ${_this.easyTierBlockedCidrs})';
 }
 
 
@@ -5096,11 +5099,11 @@ abstract mixin class $ConfigInputsCopyWith<$Res>  {
   factory $ConfigInputsCopyWith(ConfigInputs value, $Res Function(ConfigInputs) _then) = _$ConfigInputsCopyWithImpl;
 @useResult
 $Res call({
- PatchClashConfig patchConfig, bool appendSystemDns, bool bypassPrivateRoute, AuthenticationProps authentication, Tailscale tailscale
+ PatchClashConfig patchConfig, bool appendSystemDns, bool bypassPrivateRoute, AuthenticationProps authentication, Tailscale tailscale, EasyTierProps easyTier, List<String> easyTierLearnedCidrs, List<String> easyTierBlockedCidrs
 });
 
 
-$PatchClashConfigCopyWith<$Res> get patchConfig;$AuthenticationPropsCopyWith<$Res> get authentication;$TailscaleCopyWith<$Res> get tailscale;
+$PatchClashConfigCopyWith<$Res> get patchConfig;$AuthenticationPropsCopyWith<$Res> get authentication;$TailscaleCopyWith<$Res> get tailscale;$EasyTierPropsCopyWith<$Res> get easyTier;
 
 }
 /// @nodoc
@@ -5113,14 +5116,17 @@ class _$ConfigInputsCopyWithImpl<$Res>
 
 /// Create a copy of ConfigInputs
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? patchConfig = null,Object? appendSystemDns = null,Object? bypassPrivateRoute = null,Object? authentication = null,Object? tailscale = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? patchConfig = null,Object? appendSystemDns = null,Object? bypassPrivateRoute = null,Object? authentication = null,Object? tailscale = null,Object? easyTier = null,Object? easyTierLearnedCidrs = null,Object? easyTierBlockedCidrs = null,}) {
   return _then(ConfigInputs(
 patchConfig: null == patchConfig ? _self.patchConfig : patchConfig // ignore: cast_nullable_to_non_nullable
 as PatchClashConfig,appendSystemDns: null == appendSystemDns ? _self.appendSystemDns : appendSystemDns // ignore: cast_nullable_to_non_nullable
 as bool,bypassPrivateRoute: null == bypassPrivateRoute ? _self.bypassPrivateRoute : bypassPrivateRoute // ignore: cast_nullable_to_non_nullable
 as bool,authentication: null == authentication ? _self.authentication : authentication // ignore: cast_nullable_to_non_nullable
 as AuthenticationProps,tailscale: null == tailscale ? _self.tailscale : tailscale // ignore: cast_nullable_to_non_nullable
-as Tailscale,
+as Tailscale,easyTier: null == easyTier ? _self.easyTier : easyTier // ignore: cast_nullable_to_non_nullable
+as EasyTierProps,easyTierLearnedCidrs: null == easyTierLearnedCidrs ? _self.easyTierLearnedCidrs : easyTierLearnedCidrs // ignore: cast_nullable_to_non_nullable
+as List<String>,easyTierBlockedCidrs: null == easyTierBlockedCidrs ? _self.easyTierBlockedCidrs : easyTierBlockedCidrs // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 /// Create a copy of ConfigInputs
@@ -5149,6 +5155,15 @@ $TailscaleCopyWith<$Res> get tailscale {
   
   return $TailscaleCopyWith<$Res>(_self.tailscale, (value) {
     return _then(_self.copyWith(tailscale: value));
+  });
+}/// Create a copy of ConfigInputs
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$EasyTierPropsCopyWith<$Res> get easyTier {
+  
+  return $EasyTierPropsCopyWith<$Res>(_self.easyTier, (value) {
+    return _then(_self.copyWith(easyTier: value));
   });
 }
 }
@@ -5232,10 +5247,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( PatchClashConfig patchConfig,  bool appendSystemDns,  bool bypassPrivateRoute,  AuthenticationProps authentication,  Tailscale tailscale)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( PatchClashConfig patchConfig,  bool appendSystemDns,  bool bypassPrivateRoute,  AuthenticationProps authentication,  Tailscale tailscale,  EasyTierProps easyTier,  List<String> easyTierLearnedCidrs,  List<String> easyTierBlockedCidrs)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ConfigInputs() when $default != null:
-return $default(_that.patchConfig,_that.appendSystemDns,_that.bypassPrivateRoute,_that.authentication,_that.tailscale);case _:
+return $default(_that.patchConfig,_that.appendSystemDns,_that.bypassPrivateRoute,_that.authentication,_that.tailscale,_that.easyTier,_that.easyTierLearnedCidrs,_that.easyTierBlockedCidrs);case _:
   return orElse();
 
 }
@@ -5253,10 +5268,10 @@ return $default(_that.patchConfig,_that.appendSystemDns,_that.bypassPrivateRoute
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( PatchClashConfig patchConfig,  bool appendSystemDns,  bool bypassPrivateRoute,  AuthenticationProps authentication,  Tailscale tailscale)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( PatchClashConfig patchConfig,  bool appendSystemDns,  bool bypassPrivateRoute,  AuthenticationProps authentication,  Tailscale tailscale,  EasyTierProps easyTier,  List<String> easyTierLearnedCidrs,  List<String> easyTierBlockedCidrs)  $default,) {final _that = this;
 switch (_that) {
 case _ConfigInputs():
-return $default(_that.patchConfig,_that.appendSystemDns,_that.bypassPrivateRoute,_that.authentication,_that.tailscale);case _:
+return $default(_that.patchConfig,_that.appendSystemDns,_that.bypassPrivateRoute,_that.authentication,_that.tailscale,_that.easyTier,_that.easyTierLearnedCidrs,_that.easyTierBlockedCidrs);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -5273,10 +5288,10 @@ return $default(_that.patchConfig,_that.appendSystemDns,_that.bypassPrivateRoute
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( PatchClashConfig patchConfig,  bool appendSystemDns,  bool bypassPrivateRoute,  AuthenticationProps authentication,  Tailscale tailscale)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( PatchClashConfig patchConfig,  bool appendSystemDns,  bool bypassPrivateRoute,  AuthenticationProps authentication,  Tailscale tailscale,  EasyTierProps easyTier,  List<String> easyTierLearnedCidrs,  List<String> easyTierBlockedCidrs)?  $default,) {final _that = this;
 switch (_that) {
 case _ConfigInputs() when $default != null:
-return $default(_that.patchConfig,_that.appendSystemDns,_that.bypassPrivateRoute,_that.authentication,_that.tailscale);case _:
+return $default(_that.patchConfig,_that.appendSystemDns,_that.bypassPrivateRoute,_that.authentication,_that.tailscale,_that.easyTier,_that.easyTierLearnedCidrs,_that.easyTierBlockedCidrs);case _:
   return null;
 
 }
@@ -5288,7 +5303,7 @@ return $default(_that.patchConfig,_that.appendSystemDns,_that.bypassPrivateRoute
 
 
 class _ConfigInputs implements ConfigInputs {
-  const _ConfigInputs({required this.patchConfig, required this.appendSystemDns, required this.bypassPrivateRoute, required this.authentication, required this.tailscale});
+  const _ConfigInputs({required this.patchConfig, required this.appendSystemDns, required this.bypassPrivateRoute, required this.authentication, required this.tailscale, this.easyTier = const EasyTierProps(),  List<String> easyTierLearnedCidrs = const [],  List<String> easyTierBlockedCidrs = const []}): _easyTierLearnedCidrs = easyTierLearnedCidrs,_easyTierBlockedCidrs = easyTierBlockedCidrs;
   
 
 @override final  PatchClashConfig patchConfig;
@@ -5296,6 +5311,19 @@ class _ConfigInputs implements ConfigInputs {
 @override final  bool bypassPrivateRoute;
 @override final  AuthenticationProps authentication;
 @override final  Tailscale tailscale;
+@override@JsonKey() final  EasyTierProps easyTier;
+ final  List<String> _easyTierLearnedCidrs;
+@override@JsonKey() List<String> get easyTierLearnedCidrs {
+  if (_easyTierLearnedCidrs is EqualUnmodifiableListView) return _easyTierLearnedCidrs;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_easyTierLearnedCidrs);
+}
+ final  List<String> _easyTierBlockedCidrs;
+@override@JsonKey() List<String> get easyTierBlockedCidrs {
+  if (_easyTierBlockedCidrs is EqualUnmodifiableListView) return _easyTierBlockedCidrs;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_easyTierBlockedCidrs);
+}
 
 /// Create a copy of ConfigInputs
 /// with the given fields replaced by the non-null parameter values.
@@ -5307,18 +5335,18 @@ _$ConfigInputsCopyWith<_ConfigInputs> get copyWith => __$ConfigInputsCopyWithImp
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ConfigInputs&&(identical(other.patchConfig, patchConfig) || other.patchConfig == patchConfig)&&(identical(other.appendSystemDns, appendSystemDns) || other.appendSystemDns == appendSystemDns)&&(identical(other.bypassPrivateRoute, bypassPrivateRoute) || other.bypassPrivateRoute == bypassPrivateRoute)&&(identical(other.authentication, authentication) || other.authentication == authentication)&&(identical(other.tailscale, tailscale) || other.tailscale == tailscale));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ConfigInputs&&(identical(other.patchConfig, patchConfig) || other.patchConfig == patchConfig)&&(identical(other.appendSystemDns, appendSystemDns) || other.appendSystemDns == appendSystemDns)&&(identical(other.bypassPrivateRoute, bypassPrivateRoute) || other.bypassPrivateRoute == bypassPrivateRoute)&&(identical(other.authentication, authentication) || other.authentication == authentication)&&(identical(other.tailscale, tailscale) || other.tailscale == tailscale)&&(identical(other.easyTier, easyTier) || other.easyTier == easyTier)&&const DeepCollectionEquality().equals(other.easyTierLearnedCidrs, _easyTierLearnedCidrs)&&const DeepCollectionEquality().equals(other.easyTierBlockedCidrs, _easyTierBlockedCidrs));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,patchConfig,appendSystemDns,bypassPrivateRoute,authentication,tailscale);
+    return Object.hash(runtimeType,patchConfig,appendSystemDns,bypassPrivateRoute,authentication,tailscale,easyTier,const DeepCollectionEquality().hash(_easyTierLearnedCidrs),const DeepCollectionEquality().hash(_easyTierBlockedCidrs));
 }
 
 @override
 String toString() {
-    return 'ConfigInputs(patchConfig: $patchConfig, appendSystemDns: $appendSystemDns, bypassPrivateRoute: $bypassPrivateRoute, authentication: $authentication, tailscale: $tailscale)';
+    return 'ConfigInputs(patchConfig: $patchConfig, appendSystemDns: $appendSystemDns, bypassPrivateRoute: $bypassPrivateRoute, authentication: $authentication, tailscale: $tailscale, easyTier: $easyTier, easyTierLearnedCidrs: $easyTierLearnedCidrs, easyTierBlockedCidrs: $easyTierBlockedCidrs)';
 }
 
 
@@ -5329,11 +5357,11 @@ abstract mixin class _$ConfigInputsCopyWith<$Res> implements $ConfigInputsCopyWi
   factory _$ConfigInputsCopyWith(_ConfigInputs value, $Res Function(_ConfigInputs) _then) = __$ConfigInputsCopyWithImpl;
 @override @useResult
 $Res call({
- PatchClashConfig patchConfig, bool appendSystemDns, bool bypassPrivateRoute, AuthenticationProps authentication, Tailscale tailscale
+ PatchClashConfig patchConfig, bool appendSystemDns, bool bypassPrivateRoute, AuthenticationProps authentication, Tailscale tailscale, EasyTierProps easyTier, List<String> easyTierLearnedCidrs, List<String> easyTierBlockedCidrs
 });
 
 
-@override $PatchClashConfigCopyWith<$Res> get patchConfig;@override $AuthenticationPropsCopyWith<$Res> get authentication;@override $TailscaleCopyWith<$Res> get tailscale;
+@override $PatchClashConfigCopyWith<$Res> get patchConfig;@override $AuthenticationPropsCopyWith<$Res> get authentication;@override $TailscaleCopyWith<$Res> get tailscale;@override $EasyTierPropsCopyWith<$Res> get easyTier;
 
 }
 /// @nodoc
@@ -5346,14 +5374,17 @@ class __$ConfigInputsCopyWithImpl<$Res>
 
 /// Create a copy of ConfigInputs
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? patchConfig = null,Object? appendSystemDns = null,Object? bypassPrivateRoute = null,Object? authentication = null,Object? tailscale = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? patchConfig = null,Object? appendSystemDns = null,Object? bypassPrivateRoute = null,Object? authentication = null,Object? tailscale = null,Object? easyTier = null,Object? easyTierLearnedCidrs = null,Object? easyTierBlockedCidrs = null,}) {
   return _then(_ConfigInputs(
 patchConfig: null == patchConfig ? _self.patchConfig : patchConfig // ignore: cast_nullable_to_non_nullable
 as PatchClashConfig,appendSystemDns: null == appendSystemDns ? _self.appendSystemDns : appendSystemDns // ignore: cast_nullable_to_non_nullable
 as bool,bypassPrivateRoute: null == bypassPrivateRoute ? _self.bypassPrivateRoute : bypassPrivateRoute // ignore: cast_nullable_to_non_nullable
 as bool,authentication: null == authentication ? _self.authentication : authentication // ignore: cast_nullable_to_non_nullable
 as AuthenticationProps,tailscale: null == tailscale ? _self.tailscale : tailscale // ignore: cast_nullable_to_non_nullable
-as Tailscale,
+as Tailscale,easyTier: null == easyTier ? _self.easyTier : easyTier // ignore: cast_nullable_to_non_nullable
+as EasyTierProps,easyTierLearnedCidrs: null == easyTierLearnedCidrs ? _self._easyTierLearnedCidrs : easyTierLearnedCidrs // ignore: cast_nullable_to_non_nullable
+as List<String>,easyTierBlockedCidrs: null == easyTierBlockedCidrs ? _self._easyTierBlockedCidrs : easyTierBlockedCidrs // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 
@@ -5383,6 +5414,15 @@ $TailscaleCopyWith<$Res> get tailscale {
   
   return $TailscaleCopyWith<$Res>(_self.tailscale, (value) {
     return _then(_self.copyWith(tailscale: value));
+  });
+}/// Create a copy of ConfigInputs
+/// with the given fields replaced by the non-null parameter values.
+@override
+@pragma('vm:prefer-inline')
+$EasyTierPropsCopyWith<$Res> get easyTier {
+  
+  return $EasyTierPropsCopyWith<$Res>(_self.easyTier, (value) {
+    return _then(_self.copyWith(easyTier: value));
   });
 }
 }

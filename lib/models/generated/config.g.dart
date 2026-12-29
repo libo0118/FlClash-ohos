@@ -107,6 +107,9 @@ _AppSettingProps _$AppSettingPropsFromJson(
       : RequestsViewProps.fromJson(
           json['requestsView'] as Map<String, dynamic>,
         ),
+  easyTier: json['easyTier'] == null
+      ? const EasyTierProps()
+      : EasyTierProps.fromJson(json['easyTier'] as Map<String, dynamic>),
 );
 
 Map<String, dynamic> _$AppSettingPropsToJson(_AppSettingProps instance) =>
@@ -153,6 +156,7 @@ Map<String, dynamic> _$AppSettingPropsToJson(_AppSettingProps instance) =>
       'tableColumnWidths': instance.tableColumnWidths,
       'usagePeriod': _$UsagePeriodEnumMap[instance.usagePeriod]!,
       'requestsView': instance.requestsView,
+      'easyTier': instance.easyTier,
     };
 
 const _$StatusCardStyleEnumMap = {
@@ -200,7 +204,34 @@ const _$DashboardWidgetEnumMap = {
   DashboardWidget.intranetIp: 'intranetIp',
   DashboardWidget.memoryInfo: 'memoryInfo',
   DashboardWidget.usageToday: 'usageToday',
+  DashboardWidget.easyTier: 'easyTier',
 };
+
+_EasyTierProps _$EasyTierPropsFromJson(Map<String, dynamic> json) =>
+    _EasyTierProps(
+      enable: json['enable'] as bool? ?? false,
+      ipv6: json['ipv6'] as bool? ?? false,
+      networkName: json['networkName'] as String? ?? '',
+      networkSecret: json['networkSecret'] as String? ?? '',
+      peerUrls:
+          (json['peerUrls'] as List<dynamic>?)
+              ?.map((e) => e as String)
+              .toList() ??
+          const [],
+      cidrs:
+          (json['cidrs'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+          const [],
+    );
+
+Map<String, dynamic> _$EasyTierPropsToJson(_EasyTierProps instance) =>
+    <String, dynamic>{
+      'enable': instance.enable,
+      'ipv6': instance.ipv6,
+      'networkName': instance.networkName,
+      'networkSecret': instance.networkSecret,
+      'peerUrls': instance.peerUrls,
+      'cidrs': instance.cidrs,
+    };
 
 _RequestsViewProps _$RequestsViewPropsFromJson(Map<String, dynamic> json) =>
     _RequestsViewProps(
@@ -660,6 +691,11 @@ _Config _$ConfigFromJson(Map<String, dynamic> json) => _Config(
   tailscale: json['tailscale'] == null
       ? defaultTailscale
       : Tailscale.fromJson(json['tailscale'] as Map<String, dynamic>),
+  definedPackages:
+      (json['definedPackages'] as Map<String, dynamic>?)?.map(
+        (k, e) => MapEntry(k, e as String),
+      ) ??
+      const {},
 );
 
 Map<String, dynamic> _$ConfigToJson(_Config instance) => <String, dynamic>{
@@ -675,4 +711,5 @@ Map<String, dynamic> _$ConfigToJson(_Config instance) => <String, dynamic>{
   'patchClashConfig': instance.patchClashConfig,
   'excludeSSIDs': instance.excludeSSIDs,
   'tailscale': instance.tailscale,
+  'definedPackages': instance.definedPackages,
 };

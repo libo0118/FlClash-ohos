@@ -14,15 +14,40 @@ class Channel {
   setMethodCallHandler(handler) { this.handler = handler }
   invokeMethod(method, data) { commands.push({ method, data }) }
 }
+class EventChannel {
+  constructor(_messenger, name) { this.name = name }
+  setStreamHandler(handler) { this.handler = handler }
+}
+class ResultStub {
+  constructor(tag, callback) { this.tag = tag; this.callback = callback }
+  onResult(runTime, message) { this.callback(runTime, message) }
+}
+class CallbackStub {
+  constructor(tag, callback) { this.tag = tag; this.callback = callback }
+  onResult(message) { this.callback(message) }
+}
+class ServiceObservation {}
 class FlutterAbility {
   context = { filesDir: '/private/files' }
   callee = { handlers: new Map(), on: (name, callback) => this.callee.handlers.set(name, callback), off: (name) => this.callee.handlers.delete(name) }
   onCreate() {}
   onNewWant() {}
   onDestroy() {}
+  onForeground() {}
+  onBackground() {}
   configureFlutterEngine() {}
 }
-const state = { runTime: 0, runState: 'stop', state: {} }
+const state = {
+  runTime: 0,
+  runState: 'stop',
+  state: {},
+  socketPath: '',
+  socketToken: '',
+  observationSeq: 0,
+  observationIntent: 0,
+  observationGeneration: 0,
+  observationSerial: 0,
+}
 const context = vm.createContext({
   rpc: { RemoteObject: class {}, MessageSequence: class {} },
   fs: {
@@ -34,12 +59,10 @@ const context = vm.createContext({
   formBindingData: { createFormBindingData: (data) => data },
   formProvider: { updateForm(id, data) { updates.push({ id, data }); return Promise.resolve() } },
   util: { generateRandomUUID: () => `private-token-${++token}` },
-  FlutterAbility, MethodChannel: Channel,
-  NotificationManager: class { subscribe() {} unsubscribe() {} },
+  FlutterAbility, MethodChannel: Channel, EventChannel, ResultStub, CallbackStub, ServiceObservation,
   AppPlugin: class {}, GeneratedPluginRegistrant: { registerWith() {} },
   globalState: state, RunState: { stop: 'stop', start: 'start', pending: 'pending' },
-  ChunkedSender: class {}, ChunkedReader: class {}, VpnOptions: class {},
-  sanitizeStartupMessage: (message) => message, startupErrorMessage: (stage, error) => `${stage}: ${error.message}`,
+  ChunkedSender: class {}, ChunkedReader: class {}, VpnOptions: class {}, State: class {},
   console, publishEvent: () => Promise.resolve(),
 })
 const root = path.join(__dirname, '../entry/src/main/ets')
@@ -53,6 +76,11 @@ vm.runInContext('globalThis.subject = { VpnCardManager, EntryAbility, ServicePlu
 const subject = context.subject
 const result = { success() {}, error() {}, notImplemented() { throw Error('unexpected method') } }
 const settle = () => new Promise(setImmediate)
+
+function readField(value, key) {
+  if (value && typeof value.get === 'function') return value.get(key)
+  return value?.[key]
+}
 
 async function main() {
   const manager = new subject.VpnCardManager({ filesDir: '/private/files' })
@@ -106,20 +134,27 @@ async function main() {
   assert.equal(updates.at(-1).data.controlReady, false, 'stale bound cards must recover to an explicit open-app action')
   assert.equal(updates.at(-1).data.vpnStatus, 'unknown')
 
+  // Concord architecture: ServicePlugin exposes service + observation channels and socket endpoint (no legacy coreChannel).
   entry.handleGetRunTime = async () => 0
+  entry.handleInit = async () => {}
+  entry.handleInitCore = async () => JSON.stringify({ socketPath: '/private/files/concord.sock', token: 'a'.repeat(64) })
+  entry.setOnDisconnected = () => {}
+  entry.handleSetTelemetryActive = async () => {}
+  entry.handleSetScreenState = async () => {}
   const plugin = new subject.ServicePlugin(entry)
   plugin.onAttachedToEngine({ getBinaryMessenger() {} })
-  assert.equal(plugin.coreChannel.name, 'com.follow.clash/core')
-  assert.equal(plugin.coreChannel.handler, plugin)
-  let coreReply
-  entry.handleInvokeMethod = async (request, stub) => {
-    assert.deepEqual(JSON.parse(request), { id: '1', method: 'getIsInit', arguments: null })
-    stub.onResult(JSON.stringify({ id: '1', result: true }))
-  }
-  plugin.onMethodCall({ method: 'invokeMethod', args: JSON.stringify({ id: '1', method: 'getIsInit', arguments: null }) }, {
-    success(value) { coreReply = JSON.parse(value) },
+  assert.equal(plugin.channel.name, 'com.follow.clash/service')
+  assert.equal(plugin.observationChannel.name, 'com.follow.clash/service/observation')
+  assert.equal(plugin.coreChannel, undefined, 'legacy Go coreChannel must be removed under Concord')
+  let endpointReply
+  plugin.onMethodCall({ method: 'getSocketEndpoint', args: null }, {
+    success(value) { endpointReply = value },
+    error(code, message) { throw Error(`unexpected error ${code}: ${message}`) },
   })
-  assert.deepEqual(coreReply, { id: '1', result: true })
+  await settle()
+  assert.equal(readField(endpointReply, 'socketPath'), '/private/files/concord.sock')
+  assert.equal(readField(endpointReply, 'token'), 'a'.repeat(64))
+
   // Cold router intent waits for the real Dart initProvider readiness handshake, exactly once.
   plugin.queueCardAction(true)
   plugin.queueCardAction(false)

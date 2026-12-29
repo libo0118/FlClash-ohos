@@ -62,9 +62,8 @@ Future<void> main(List<String> args) async {
   if (skipped.isNotEmpty) {
     stderr.writeln(
       'pubspec.yaml sets hooks.user_defines.<package>.build_assets: false '
-      'for ${skipped.join(', ')}; a package built this way would ship '
-      'whatever is left in libclash/ and no Rust library. '
-      'Restore "build_assets: true".',
+      'for ${skipped.join(', ')}; restore "build_assets: true" so required '
+      'native assets are built.',
     );
     exit(1);
   }
@@ -157,12 +156,13 @@ List<String> packagesNotBuildingAssets(
   if (document is! Map) return const [];
   final defines = (document['hooks'] as Map?)?['user_defines'];
   if (defines is! Map) return const [];
-  // OHOS builds setup's core separately through Node/hvigor.
+  // OHOS builds Concord (libconcord.so) and EasyTier (easytier-ohrs.har) separately
+  // in CI/hvigor and disables the desktop setup/native build hooks.
   return [
     for (final MapEntry(:key, :value) in defines.entries)
       if (value is Map &&
           value['build_assets'] == false &&
-          (platform != 'ohos' || key != 'setup'))
+          (platform != 'ohos' || (key != 'setup' && key != 'native')))
         key.toString(),
   ]..sort();
 }
@@ -263,12 +263,43 @@ Future<int> packageOhos(
   }
   final buildName = version[1]!;
   final buildNumber = version[2]!;
-  final options = loadYaml(
-    await File(p.join(rootDir, 'distribute_options.yaml')).readAsString(),
-  );
-  final dist = Directory(p.join(rootDir, options['output'] as String));
+  final buildConfigFile = File(p.join(rootDir, 'build_config.yaml'));
+  final distributeFile = File(p.join(rootDir, 'distribute_options.yaml'));
+  String appName = 'FlClash';
+  String outputDir = 'dist';
+  if (await buildConfigFile.exists()) {
+    final buildConfig = loadYaml(await buildConfigFile.readAsString());
+    if (buildConfig is Map && buildConfig['product_name'] != null) {
+      appName = buildConfig['product_name'].toString();
+    }
+  } else if (await distributeFile.exists()) {
+    final options = loadYaml(await distributeFile.readAsString());
+    if (options is Map) {
+      appName = (options['app_name'] ?? appName).toString();
+      outputDir = (options['output'] ?? outputDir).toString();
+    }
+  }
+
+  // Verify prebuilt Concord core and EasyTier HAR before invoking flutter build.
+  final requiredArtifacts = [
+    p.join(rootDir, 'ohos/core/libs/arm64-v8a/libconcord.so'),
+    p.join(rootDir, 'ohos/entry/libs/easytier-ohrs.har'),
+  ];
+  for (final artifact in requiredArtifacts) {
+    final f = File(artifact);
+    if (!await f.exists() || await f.length() == 0) {
+      stderr.writeln(
+        'Missing or empty required OHOS native artifact: $artifact\n'
+        'Build libconcord.so via tool/ohos/build_concord.sh and place '
+        'easytier-ohrs.har in ohos/entry/libs/ before packaging.',
+      );
+      return 1;
+    }
+  }
+
+  final dist = Directory(p.join(rootDir, outputDir));
   File destination(String format) =>
-      File(p.join(dist.path, '${options['app_name']}-$buildName-ohos.$format'));
+      File(p.join(dist.path, '$appName-$buildName-ohos.$format'));
   for (final format in formats) {
     final file = destination(format);
     if (await file.exists()) await file.delete();

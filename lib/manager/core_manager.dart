@@ -3,16 +3,20 @@ import 'dart:async';
 import 'package:collection/collection.dart';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/easytier.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
+import 'package:fl_clash/providers/easytier.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/state.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/banner.dart';
@@ -33,6 +37,8 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
 
   final _feeds = <String, StreamSubscription<Object?>>{};
   StreamSubscription<String>? _crashes;
+  StreamSubscription<Map<String, dynamic>>? _easyTierRoutesSub;
+  StreamSubscription<Map<String, dynamic>>? _nativeLogsSub;
   ProviderSubscription<ConfigPatch>? _edits;
   bool _away = false;
   var _shownSince = 0;
@@ -48,6 +54,25 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
     super.initState();
     _demand.addListener(_syncConnectionCounters);
     _crashes = _core.crashes.listen(_onCrash);
+    if (system.isOhos) {
+      _easyTierRoutesSub = service?.easyTierRoutesStream.listen(
+        _onEasyTierRoutes,
+      );
+      _nativeLogsSub = service?.nativeLogsStream.listen(_onNativeLog);
+      ref.listenManual(appSettingProvider.select((state) => state.easyTier), (
+        prev,
+        next,
+      ) {
+        if (prev != null &&
+            (!next.enable ||
+                prev.networkName != next.networkName ||
+                prev.networkSecret != next.networkSecret ||
+                prev.ipv6 != next.ipv6 ||
+                !listEquals(prev.peerUrls, next.peerUrls))) {
+          ref.read(easyTierRoutesProvider.notifier).reset();
+        }
+      });
+    }
     ref.read(updatingActionProvider.notifier);
     // A rejected profile stays selected on purpose: silently reverting to
     // the previous one hides the error and looks like the switch was lost.
@@ -276,6 +301,8 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
   void dispose() {
     _demand.removeListener(_syncConnectionCounters);
     unawaited(_crashes?.cancel());
+    unawaited(_easyTierRoutesSub?.cancel());
+    unawaited(_nativeLogsSub?.cancel());
     _closeFeeds();
     _usageTimer?.cancel();
     debouncer.cancel(FunctionTag.configWarnings);
@@ -445,6 +472,47 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
       return;
     }
     ref.read(providersProvider.notifier).setProvider(provider);
+  }
+
+  void _onEasyTierRoutes(Map<String, dynamic> snapshot) {
+    if (!mounted || !system.isOhos) return;
+    final props = ref.read(appSettingProvider).easyTier;
+    if (!props.enable) return;
+    if (ref
+        .read(easyTierRoutesProvider.notifier)
+        .applySnapshot(
+          snapshot,
+          expectedConfigTag: easyTierRouteConfigTag(props),
+        )) {
+      final routes = ref.read(easyTierRoutesProvider);
+      ref
+          .read(logsProvider.notifier)
+          .add(
+            Log.app(
+              '[EasyTier] route rules refresh requested; '
+              'active=${routes.activeCidrs.join(",")}; '
+              'blocked=${routes.blockedCidrs.join(",")}',
+            ),
+          );
+      ref.read(setupActionProvider.notifier).refreshEasyTierRoutes();
+    }
+  }
+
+  void _onNativeLog(Map<String, dynamic> payload) {
+    if (!mounted || !system.isOhos) return;
+    try {
+      final log = Log.fromJson(payload);
+      ref.read(logsProvider.notifier).add(log);
+      if (log.logLevel == LogLevel.error &&
+          !log.payload.startsWith('[EasyTier] [Core] ')) {
+        throttler.call(
+          FunctionTag.coreErrorNotifier,
+          () => dialogs.showBanner(log.payload, level: BannerLevel.error),
+          duration: const Duration(seconds: 3),
+          fire: true,
+        );
+      }
+    } catch (_) {}
   }
 
   void _onLogs(List<LogEntry> entries) {

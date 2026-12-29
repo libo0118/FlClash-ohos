@@ -9,12 +9,10 @@ import { Bundle } from '../models/Bundle';
 import { rpc } from '@kit.IPCKit';
 import { vpnExtension } from '@kit.NetworkKit';
 import { Lock } from '../utils/Lock'
-import { publishEvent } from '../utils/Event'
 import { ChunkedSender, ChunkedReader } from '../utils/Rpc';
 import ServicePlugin from '../plugins/ServicePlugin';
 import AbilityConstant from '@ohos.app.ability.AbilityConstant';
 import AppPlugin from '../plugins/AppPlugin';
-import NotificationManager from '../managers/NotificationManager';
 import VpnCardManager, { VpnCardReply, VpnCardRequest } from '../managers/VpnCardManager';
 
 interface Connection {
@@ -55,7 +53,6 @@ export class ResultStub extends rpc.RemoteObject {
 export default class EntryAbility extends FlutterAbility {
   private servicePlugin: ServicePlugin | undefined
   private sender: ChunkedSender = new ChunkedSender()
-  private notificationManager: NotificationManager | undefined
   private connecting: Promise<Connection> | undefined
   private disconnecting: Promise<void> | undefined
   private onDisconnected: ((message: string) => void) | undefined
@@ -75,8 +72,6 @@ export default class EntryAbility extends FlutterAbility {
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     super.onCreate(want, launchParam)
-    this.notificationManager = new NotificationManager(this.context)
-    this.notificationManager?.subscribe()
     const manager = new VpnCardManager(this.context)
     manager.setReady(false)
     manager.publish('unknown', false)
@@ -129,6 +124,16 @@ export default class EntryAbility extends FlutterAbility {
     return pending
   }
 
+  onForeground(): void {
+    super.onForeground()
+    this.handleSetScreenState(true).catch(() => {})
+  }
+
+  onBackground(): void {
+    super.onBackground()
+    this.handleSetScreenState(false).catch(() => {})
+  }
+
   onDestroy(): void {
     this.callee.off('vpnCardToggle')
     this.callee.off('vpnCardRefresh')
@@ -136,7 +141,6 @@ export default class EntryAbility extends FlutterAbility {
     new VpnCardManager(this.context).publish('unknown', false)
     super.onDestroy()
     this.disconnect()
-    this.notificationManager?.unsubscribe()
   }
 
   private connect(): Promise<Connection> {
@@ -198,7 +202,6 @@ export default class EntryAbility extends FlutterAbility {
   private ensureConnected(): Promise<rpc.RemoteObject> {
     if (!this.connecting){
       this.connecting = this.connect()
-      publishEvent('SERVICE_YIELD', '')
     }
     return this.connecting.then((connection: Connection) => connection.remote)
   }
@@ -227,6 +230,11 @@ export default class EntryAbility extends FlutterAbility {
   }
 
   handleGetPackages(result: MethodResult): Promise<void> {
+    result.success('[]')
+    return Promise.resolve()
+  }
+
+  handlePickPackagesByAntifraudPicker(result: MethodResult): Promise<void> {
     return antifraudPicker.selectFraudApp(this.context).then((antifraudAppResult: antifraudPicker.AntifraudAppResult) => {
       const bundleList: Bundle[] = []
       for (const singleAntifraudAppInfo of antifraudAppResult.appInfo) {
@@ -234,8 +242,23 @@ export default class EntryAbility extends FlutterAbility {
       }
       result.success(JSON.stringify(bundleList))
     }).catch((err: Error) => {
-      console.log(`Call getPackages failed <= ${err.message ?? err}`)
+      console.log(`Call pickPackagesByAntifraudPicker failed <= ${err.message ?? err}`)
       result.success('[]')
+    })
+  }
+
+  handleInitCore(): Promise<string> {
+    return this.ensureConnected().then((remote: rpc.RemoteObject) => {
+      const options = new rpc.MessageOption()
+      const send = rpc.MessageSequence.create()
+      const reply = rpc.MessageSequence.create()
+      options.setAsync(false)
+      return remote.sendMessageRequest(RPCType.initCore, send, reply, options).then((requestResult: rpc.RequestResult) => {
+        return requestResult.reply.readString()
+      }).finally(() => {
+        send.reclaim()
+        reply.reclaim()
+      })
     })
   }
 
@@ -257,12 +280,50 @@ export default class EntryAbility extends FlutterAbility {
     return this.disconnect()
   }
 
-  handleInvokeMethod(data: string, callbackStub: CallbackStub): Promise<rpc.RequestResult> {
+  handleSyncState(data: string): Promise<void> {
+    if (!this.connecting) {
+      return Promise.resolve()
+    }
     return this.ensureConnected().then((remote: rpc.RemoteObject) => {
-      return this.sender.send(remote, RPCType.invokeMethod, data, (send: rpc.MessageSequence) => {
-        send.writeRemoteObject(callbackStub)
-      })
+      return this.sender.send(remote, RPCType.syncState, data, null)
+    }).then(() => {
     })
+  }
+
+  handleSetTelemetryActive(active: boolean): Promise<void> {
+    if (!this.connecting) {
+      return Promise.resolve()
+    }
+    return this.ensureConnected().then((remote: rpc.RemoteObject) => {
+      const options = new rpc.MessageOption()
+      const send = rpc.MessageSequence.create()
+      const reply = rpc.MessageSequence.create()
+      options.setAsync(true)
+      send.writeBoolean(active)
+      return remote.sendMessageRequest(RPCType.setTelemetryActive, send, reply, options).then(() => {
+      }).finally(() => {
+        send.reclaim()
+        reply.reclaim()
+      })
+    }).catch(() => {})
+  }
+
+  handleSetScreenState(screenOn: boolean): Promise<void> {
+    if (!this.connecting) {
+      return Promise.resolve()
+    }
+    return this.ensureConnected().then((remote: rpc.RemoteObject) => {
+      const options = new rpc.MessageOption()
+      const send = rpc.MessageSequence.create()
+      const reply = rpc.MessageSequence.create()
+      options.setAsync(true)
+      send.writeBoolean(screenOn)
+      return remote.sendMessageRequest(RPCType.setScreenState, send, reply, options).then(() => {
+      }).finally(() => {
+        send.reclaim()
+        reply.reclaim()
+      })
+    }).catch(() => {})
   }
 
   handleStartService(vpnOptions: VpnOptions, runTime: number, resultStub: ResultStub): Promise<rpc.RequestResult> {

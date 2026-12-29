@@ -110,6 +110,21 @@ class App extends AppIconSource {
     return Isolate.run(() => _parsePackages(packagesString));
   }
 
+  /// Opens HarmonyOS's explicit antifraud picker only on user action so
+  /// browsing/editing saved package names never pops up the system sheet.
+  Future<List<Package>> pickPackagesByAntifraudPicker() async {
+    if (!system.isOhos) {
+      return const [];
+    }
+    final packagesString = await methodChannel.invokeMethod<String>(
+      'pickPackagesByAntifraudPicker',
+    );
+    if (packagesString == null || packagesString.isEmpty) {
+      return const [];
+    }
+    return Isolate.run(() => _parsePackages(packagesString));
+  }
+
   Future<bool> isInstalledAppsPermissionGranted() async {
     return await methodChannel.invokeMethod<bool>(
           'isInstalledAppsPermissionGranted',
@@ -249,7 +264,7 @@ class App extends AppIconSource {
   }
 
   Future<bool?> openAppSettings() async {
-    if (!Platform.isAndroid) return false;
+    if (!Platform.isAndroid && !system.isOhos) return false;
     return methodChannel.invokeMethod<bool>('openAppSettings');
   }
 
@@ -332,6 +347,15 @@ class App extends AppIconSource {
       return null;
     }
   }
+  Future<bool?> startBackgroundRunning() async {
+    if (!system.isOhos) return false;
+    return methodChannel.invokeMethod<bool>('startBackgroundRunning');
+  }
+
+  Future<bool?> stopBackgroundRunning() async {
+    if (!system.isOhos) return false;
+    return methodChannel.invokeMethod<bool>('stopBackgroundRunning');
+  }
 }
 
 List<Package> _parsePackages(String raw) {
@@ -344,7 +368,7 @@ List<String> _parsePackageNames(String raw) {
   return [for (final item in decoded) item.toString()];
 }
 
-final app = system.isAndroid ? App() : null;
+final app = system.isAndroid || system.isOhos ? App() : null;
 
 final bootGuard = BootGuard(readExitInfo: () async => app?.getLastExitInfo());
 

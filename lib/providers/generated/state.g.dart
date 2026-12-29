@@ -4079,3 +4079,37 @@ final class ProfileProvidersProvider
 }
 
 String _$profileProvidersHash() => r'689856f32a4b40e6a26b1eedd16db418d140371a';
+
+@ProviderFor(ohosVpnRunning)
+final ohosVpnRunningProvider = OhosVpnRunningProvider._();
+
+final class OhosVpnRunningProvider
+    extends
+        $FunctionalProvider<AsyncValue<bool>, bool, FutureOr<bool>>
+    with $FutureModifier<bool>, $FutureProvider<bool> {
+  OhosVpnRunningProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'ohosVpnRunningProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$ohosVpnRunningHash();
+
+  @$internal
+  @override
+  $FutureProviderElement<bool> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<bool> create(Ref ref) {
+    return ohosVpnRunning(ref);
+  }
+}
+
+String _$ohosVpnRunningHash() => r'7f8e9d0c1b2a34567890fedcba9876543210abcd';

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:collection/collection.dart';
+import 'package:fl_clash/common/easytier.dart';
 import 'package:fl_clash/common/mitm_module_file.dart';
 import 'package:fl_clash/common/mitm_network.dart';
 import 'package:fl_clash/common/path.dart';
@@ -221,6 +222,10 @@ final class PatchInputs {
     this.exitTargets = const {},
     this.mitmModules = const [],
     this.tailscale = defaultTailscale,
+    this.easyTier = const EasyTierProps(),
+    this.easyTierLearnedCidrs = const [],
+    this.easyTierBlockedCidrs = const [],
+    this.easyTierProxyName = easyTierProxyName,
   });
 
   final PatchClashConfig patchConfig;
@@ -236,6 +241,10 @@ final class PatchInputs {
   final Map<String, String> exitTargets;
   final List<MitmModuleSource> mitmModules;
   final Tailscale tailscale;
+  final EasyTierProps easyTier;
+  final List<String> easyTierLearnedCidrs;
+  final List<String> easyTierBlockedCidrs;
+  final String easyTierProxyName;
 }
 
 List<PatchEntry> recipePatchOf(PatchInputs data) {
@@ -261,6 +270,7 @@ List<PatchEntry> recipePatchOf(PatchInputs data) {
     ..._dnsAndNtpEntries(data),
     ..._ruleEntries(data),
     ..._meshEntries(data),
+    ..._easyTierEntries(data),
   ];
 }
 
@@ -288,9 +298,10 @@ Iterable<PatchEntry> _overrideEntries(
 
 Iterable<PatchEntry> _generalEntries(PatchInputs data, String os) {
   final config = data.patchConfig;
-  // Android shows neither row, yet its Core binds and marks every dial with
+  // Android and OHOS show neither row, yet Core binds and marks every dial with
   // them, so values restored from a desktop backup would fail each dial there.
-  final outboundRows = os != 'android';
+  final isOhos = os == 'ohos';
+  final outboundRows = os != 'android' && !isOhos;
   return [
     ...switch (outboundRows
         ? config.interfaceNameMode
@@ -317,8 +328,14 @@ Iterable<PatchEntry> _generalEntries(PatchInputs data, String os) {
         transparent: transparentPortsOf(os),
       ),
     ),
-    PatchEntry.replace(['find-process-mode'], config.findProcessMode.name),
-    PatchEntry.replace(['mode'], config.mode.name),
+    PatchEntry.replace(
+      ['find-process-mode'],
+      isOhos ? 'off' : config.findProcessMode.name,
+    ),
+    PatchEntry.replace(
+      ['mode'],
+      data.easyTier.enable ? Mode.rule.name : config.mode.name,
+    ),
     PatchEntry.replace(['geo-auto-update'], config.geoAutoUpdate),
     PatchEntry.replace(['geo-update-interval'], config.geoUpdateInterval),
   ];
@@ -514,5 +531,55 @@ Iterable<PatchEntry> _meshEntries(PatchInputs data) {
         'tailscale': {...tailscale.coreJson(), 'dialer-proxy': ?dialer},
       },
     ),
+  ];
+}
+
+Iterable<PatchEntry> _easyTierEntries(PatchInputs data) {
+  final easyTier = data.easyTier;
+  if (!easyTier.enable) {
+    return const [];
+  }
+  if (!isEasyTierConfigValid(easyTier)) {
+    throw const FormatException('Invalid EasyTier configuration');
+  }
+  final config = data.patchConfig;
+  for (final port in [
+    config.mixedPort,
+    config.port,
+    config.socksPort,
+    config.redirPort,
+    config.tproxyPort,
+  ]) {
+    if (port == easyTierSocksPort) {
+      throw const FormatException(
+        'EasyTier SOCKS port conflicts with a Clash port',
+      );
+    }
+  }
+  final proxyName = data.easyTierProxyName;
+  final (:active, :blocked) = resolveEasyTierCidrs(
+    easyTier,
+    learnedCidrs: data.easyTierLearnedCidrs,
+    blockedCidrs: data.easyTierBlockedCidrs,
+  );
+  final rules = <Object?>[
+    for (final cidr in active) 'IP-CIDR,$cidr,$proxyName,no-resolve',
+    for (final cidr in blocked) 'IP-CIDR,$cidr,REJECT,no-resolve',
+  ];
+  return [
+    const PatchEntry.replace(['mode'], 'rule'),
+    PatchEntry.append(
+      ['proxies'],
+      [
+        {
+          'name': proxyName,
+          'type': 'socks5',
+          'server': '127.0.0.1',
+          'port': easyTierSocksPort,
+          'udp': true,
+        },
+      ],
+    ),
+    if (rules.isNotEmpty) PatchEntry.prepend(['rules'], rules),
   ];
 }

@@ -9,7 +9,6 @@ import { Lock } from '../utils/Lock'
 import { RPCType } from '../extensionAbility/VpnExtAbility'
 import { CallbackStub, ResultStub } from './EntryAbility';
 import { globalState, RunState } from '../GlobalState';
-import NotificationManager from '../managers/NotificationManager';
 
 interface Connection {
   id: number
@@ -19,7 +18,6 @@ interface Connection {
 export default class TempAbility extends UIAbility {
   private sender: ChunkedSender = new ChunkedSender()
   private subscriber: commonEventManager.CommonEventSubscriber
-  private notificationManager: NotificationManager | undefined
   private connecting: Promise<Connection> | undefined
   private disconnecting: Promise<void> | undefined
   private unlock: (() => void) | undefined
@@ -39,8 +37,6 @@ export default class TempAbility extends UIAbility {
     if (!globalState.excludeFromRecent) {
       this.context.terminateSelf()
     } else {
-      this.notificationManager = new NotificationManager(this.context)
-      this.notificationManager?.subscribe()
       commonEventManager.subscribeToEvent(this.subscriber, (commonEventData: commonEventManager.CommonEventData) => {
         if (commonEventData.event === 'SERVICE_YIELD') {
           this.disconnect()
@@ -56,7 +52,6 @@ export default class TempAbility extends UIAbility {
 
   onDestroy(): void {
     this.disconnect()
-    this.notificationManager?.unsubscribe()
     commonEventManager.unsubscribe(this.subscriber)
     globalState.excludeState = false
   }

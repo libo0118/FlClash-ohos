@@ -8,6 +8,7 @@ import 'package:native/link.dart';
 import 'constant.dart';
 import 'protocol.dart';
 import 'string.dart';
+import 'system.dart';
 
 String? profileUrlFromQrCodes(Iterable<String?> values) {
   for (final value in values) {
@@ -86,8 +87,9 @@ class LinkManager {
   LinkManager._internal();
 
   @visibleForTesting
-  Stream<Uri> Function() uriLinkStream = () =>
-      Platform.isAndroid ? androidLinks() : desktopLinks();
+  Stream<Uri> Function() uriLinkStream = () => system.isOhos
+      ? const Stream<Uri>.empty()
+      : (Platform.isAndroid ? androidLinks() : desktopLinks());
 
   Future<void> initAppLinksListen(
     Function(String url) installConfigCallBack,

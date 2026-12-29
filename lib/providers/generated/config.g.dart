@@ -672,3 +672,55 @@ final class _ConfigProvider extends $FunctionalProvider<Config, Config, Config>
 }
 
 String _$_configHash() => r'15f62bf2f5e63bbb3084c74dd944b96bf0eb4aa7';
+
+@ProviderFor(DefinedPackages)
+final definedPackagesProvider = DefinedPackagesProvider._();
+
+final class DefinedPackagesProvider
+    extends $NotifierProvider<DefinedPackages, Map<String, String>> {
+  DefinedPackagesProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'definedPackagesProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$definedPackagesHash();
+
+  @$internal
+  @override
+  DefinedPackages create() => DefinedPackages();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(Map<String, String> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<Map<String, String>>(value),
+    );
+  }
+}
+
+String _$definedPackagesHash() => r'9a4b7d2c1e6f8a0c3d5e7f90123456789abcdef0';
+
+abstract class _$DefinedPackages extends $Notifier<Map<String, String>> {
+  Map<String, String> build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<Map<String, String>, Map<String, String>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<Map<String, String>, Map<String, String>>,
+              Map<String, String>,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}

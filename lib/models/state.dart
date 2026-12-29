@@ -180,6 +180,7 @@ abstract class SharedState with _$SharedState {
     /// Where the controller listens, empty when it is closed, for Android's replay.
     @Default('') String externalController,
     @Default(false) bool externalControllerCors,
+    @Default(false) bool openLogs,
   }) = _SharedState;
 
   factory SharedState.fromJson(Map<String, Object?> json) =>
@@ -195,6 +196,9 @@ abstract class ConfigInputs with _$ConfigInputs {
     required bool bypassPrivateRoute,
     required AuthenticationProps authentication,
     required Tailscale tailscale,
+    @Default(EasyTierProps()) EasyTierProps easyTier,
+    @Default([]) List<String> easyTierLearnedCidrs,
+    @Default([]) List<String> easyTierBlockedCidrs,
   }) = _ConfigInputs;
 }
 

@@ -8,6 +8,7 @@ import 'package:fl_clash/views/about.dart';
 import 'package:fl_clash/views/access.dart';
 import 'package:fl_clash/views/backup_and_restore.dart';
 import 'package:fl_clash/views/config/general.dart';
+import 'package:fl_clash/views/easytier/easytier.dart';
 import 'package:fl_clash/views/hotkey.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
@@ -69,7 +70,13 @@ class _ToolViewState extends ConsumerState<ToolsView> {
       items: [
         const _NetworkItem(),
         const _DnsItem(),
-        if (system.isAndroid) const _AccessItem(),
+        if (system.isAndroid || system.isOhos) const _AccessItem(),
+        if (system.isOhos)
+          ListItem.open(
+            leading: const GlyphIcon(AppGlyphs.devices),
+            title: const Text('EasyTier'),
+            widget: const EasyTierDetailsPage(),
+          ),
         const TailscaleEntry(),
       ],
     );

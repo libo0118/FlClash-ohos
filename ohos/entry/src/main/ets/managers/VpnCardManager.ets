@@ -5,7 +5,13 @@ import { util } from '@kit.ArkTS'
 import { rpc } from '@kit.IPCKit'
 
 interface VpnCardRegistration { id: string; token: string }
-interface VpnCardSummary { profileName: string; easyTier: boolean; ready: boolean; easyTierStatus?: string; vpnStatus?: string }
+interface VpnCardSummary {
+  profileName: string
+  easyTier: boolean
+  ready: boolean
+  easyTierStatus?: string
+  vpnStatus?: string
+}
 export interface VpnCardRequest { formId: string; token: string; enable?: boolean }
 interface VpnCardData {
   formId: string
@@ -29,19 +35,32 @@ export class VpnCardReply implements rpc.Parcelable {
 }
 
 // Persist card authorization and a non-sensitive summary, never VPN credentials.
+// Strictly deduplicates summary/status writes and FormKit IPC pushes to avoid idle battery drain.
 export default class VpnCardManager {
+  private static lastPublishedKey: string | undefined
   private context: common.Context
-  constructor(context: common.Context) { this.context = context }
+
+  constructor(context: common.Context) {
+    this.context = context
+  }
 
   private read(name: string): string {
-    try { return fs.readTextSync(`${this.context.filesDir}/${name}.json`) } catch (_) { return '' }
+    try {
+      return fs.readTextSync(`${this.context.filesDir}/${name}.json`)
+    } catch (_) {
+      return ''
+    }
   }
 
   private write(name: string, value: string): void {
     const target = `${this.context.filesDir}/${name}.json`
     const temporary = `${target}.tmp`
     const file = fs.openSync(temporary, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC)
-    try { fs.writeSync(file.fd, value) } finally { fs.closeSync(file) }
+    try {
+      fs.writeSync(file.fd, value)
+    } finally {
+      fs.closeSync(file)
+    }
     fs.renameSync(temporary, target)
   }
 
@@ -49,7 +68,9 @@ export default class VpnCardManager {
     try {
       const rows = JSON.parse(this.read('vpn-card-ids')) as VpnCardRegistration[]
       return rows.filter((row: VpnCardRegistration) => /^\d+$/.test(row.id) && typeof row.token === 'string')
-    } catch (_) { return [] }
+    } catch (_) {
+      return []
+    }
   }
 
   private summary(): VpnCardSummary {
@@ -64,6 +85,40 @@ export default class VpnCardManager {
     }
   }
 
+  private writeSummaryIfChanged(summary: VpnCardSummary): boolean {
+    const serialized = JSON.stringify(summary)
+    const existingRaw = this.read('vpn-card-summary')
+    if (existingRaw === serialized) {
+      return false
+    }
+    this.write('vpn-card-summary', serialized)
+    return true
+  }
+
+  private pushForms(summary: VpnCardSummary, status: string, ready?: boolean, force: boolean = false): void {
+    const effectiveReady = ready ?? summary.ready
+    const publishKey = JSON.stringify([
+      status,
+      effectiveReady,
+      summary.profileName,
+      summary.easyTier,
+      summary.easyTier ? (summary.easyTierStatus ?? 'unknown') : 'disabled',
+    ])
+    if (!force && VpnCardManager.lastPublishedKey === publishKey) {
+      return
+    }
+    const rows = this.registrations()
+    VpnCardManager.lastPublishedKey = publishKey
+    if (rows.length === 0) {
+      return
+    }
+    for (const registration of rows) {
+      try {
+        formProvider.updateForm(registration.id, this.dataFromSummary(registration, summary, status, effectiveReady)).catch(() => {})
+      } catch (_) {}
+    }
+  }
+
   register(id: string): formBindingData.FormBindingData {
     const rows = this.registrations()
     let registration = rows.find((row: VpnCardRegistration) => row.id === id)
@@ -72,7 +127,13 @@ export default class VpnCardManager {
       rows.push(registration)
       this.write('vpn-card-ids', JSON.stringify(rows))
     }
-    return this.data(registration ?? { id: '', token: '' }, 'unknown', false)
+    const summary = this.summary()
+    return this.dataFromSummary(
+      registration ?? { id: '', token: '' },
+      summary,
+      summary.vpnStatus ?? 'unknown',
+      summary.ready,
+    )
   }
 
   remove(id: string): void {
@@ -91,49 +152,59 @@ export default class VpnCardManager {
       summary.easyTier = easyTier
       if (!easyTier) summary.easyTierStatus = 'disabled'
       else if (!summary.easyTierStatus || summary.easyTierStatus === 'disabled') summary.easyTierStatus = 'unknown'
-      this.write('vpn-card-summary', JSON.stringify(summary))
+      this.writeSummaryIfChanged(summary)
     } catch (_) {}
   }
 
   setReady(ready: boolean): void {
     try {
       const summary = this.summary()
+      if (summary.ready === ready) return
       summary.ready = ready
-      this.write('vpn-card-summary', JSON.stringify(summary))
+      this.writeSummaryIfChanged(summary)
     } catch (_) {}
   }
 
   setEasyTierStatus(status: string): void {
     if (!['disabled', 'starting', 'ready', 'unavailable', 'stopped'].includes(status)) return
-    const summary = this.summary()
-    summary.easyTierStatus = summary.easyTier ? status : 'disabled'
-    this.write('vpn-card-summary', JSON.stringify(summary))
-    this.publish(summary.vpnStatus ?? 'unknown')
+    try {
+      const summary = this.summary()
+      summary.easyTierStatus = summary.easyTier ? status : 'disabled'
+      const vpnStatus = summary.vpnStatus ?? 'unknown'
+      this.writeSummaryIfChanged(summary)
+      this.pushForms(summary, vpnStatus)
+    } catch (_) {}
   }
 
-  private data(registration: VpnCardRegistration, status: string, ready: boolean = this.summary().ready): formBindingData.FormBindingData {
-    const summary = this.summary()
+  private dataFromSummary(
+    registration: VpnCardRegistration,
+    summary: VpnCardSummary,
+    status: string,
+    ready: boolean,
+  ): formBindingData.FormBindingData {
     const data: VpnCardData = {
-      formId: registration.id, cardToken: registration.token,
-      vpnStatus: status, controlReady: ready,
-      profileName: summary.profileName, easyTierEnabled: summary.easyTier,
-      easyTierStatus: summary.easyTier ? summary.easyTierStatus ?? 'unknown' : 'disabled',
+      formId: registration.id,
+      cardToken: registration.token,
+      vpnStatus: status,
+      controlReady: ready,
+      profileName: summary.profileName,
+      easyTierEnabled: summary.easyTier,
+      easyTierStatus: summary.easyTier ? (summary.easyTierStatus ?? 'unknown') : 'disabled',
     }
     return formBindingData.createFormBindingData(data)
   }
 
   publish(status: string, ready?: boolean): void {
+    let summary = this.summary()
     try {
-      const summary = this.summary()
       const changed = summary.vpnStatus !== status
       summary.vpnStatus = status
+      if (ready !== undefined) summary.ready = ready
       if (summary.easyTier && status === 'stopped') summary.easyTierStatus = 'stopped'
       if (summary.easyTier && status === 'starting' && changed) summary.easyTierStatus = 'starting'
       if (summary.easyTier && status === 'failed') summary.easyTierStatus = 'unavailable'
-      this.write('vpn-card-summary', JSON.stringify(summary))
+      this.writeSummaryIfChanged(summary)
     } catch (_) {}
-    for (const registration of this.registrations()) {
-      try { formProvider.updateForm(registration.id, this.data(registration, status, ready)).catch(() => {}) } catch (_) {}
-    }
+    this.pushForms(summary, status, ready)
   }
 }

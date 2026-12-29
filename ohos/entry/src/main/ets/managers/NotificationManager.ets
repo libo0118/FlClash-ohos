@@ -1,74 +1,59 @@
-import { common, wantAgent, WantAgent } from '@kit.AbilityKit'
+import { common } from '@kit.AbilityKit'
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit'
-import { commonEventManager } from "@kit.BasicServicesKit"
-import { Lock } from '../utils/Lock'
-import { globalState, RunState } from '../GlobalState';
+import { commonEventManager } from '@kit.BasicServicesKit'
 
+/**
+ * Low-power HarmonyOS notification/background manager.
+ *
+ * The VPN runs in the dedicated `VpnExtAbility` (:vpn) process managed by the
+ * system VPN lifecycle. Keeping a continuous background task on the main
+ * Flutter UI `EntryAbility` prevented HarmonyOS from freezing the 269 MB UI
+ * process in background and caused heavy idle CPU drain. Therefore this
+ * manager intentionally does NOT request a continuous background task on the
+ * UI process, and only ensures any legacy task is cleanly stopped.
+ */
 export default class NotificationManager {
   private context: common.UIAbilityContext
-  private subscriber: commonEventManager.CommonEventSubscriber
-  private unlock: (() => void) | undefined
-  private get lock(): Lock {
-    if (!AppStorage.has('notification_lock')) AppStorage.setOrCreate('notification_lock', new Lock())
-    return AppStorage.get('notification_lock') as Lock
-  }
+  private subscriber: commonEventManager.CommonEventSubscriber | undefined
+  private subscribed: boolean = false
 
   constructor(context: common.UIAbilityContext) {
     this.context = context
     this.subscriber = commonEventManager.createSubscriberSync({
-      events: ['SERVICE_START', 'SERVICE_STOP']
+      events: ['SERVICE_STOP'],
     } as commonEventManager.CommonEventSubscribeInfo)
   }
 
   subscribe(): Promise<void> {
-    return this.lock.acquire(this.context.abilityInfo.name).then((unlock: () => void) => {
-      this.unlock = unlock
-      if (globalState.runState === RunState.start) this.startContinuousTask()
-      return commonEventManager.subscribeToEvent(this.subscriber, (commonEventData: commonEventManager.CommonEventData) => {
-        if (commonEventData.event === 'SERVICE_START') {
-          this.startContinuousTask()
-        } else if (commonEventData.event === 'SERVICE_STOP') {
-          this.stopContinuousTask()
+    if (this.subscribed || !this.subscriber) return Promise.resolve()
+    this.subscribed = true
+    return commonEventManager.subscribeToEvent(
+      this.subscriber,
+      (commonEventData: commonEventManager.CommonEventData) => {
+        if (commonEventData.event === 'SERVICE_STOP') {
+          this.stopContinuousTask().catch(() => {})
         }
-      }).catch((err: Error) => {
-        if (this.unlock) {
-          this.unlock()
-          this.unlock = undefined
-        }
-        throw err
-      })
-    })    
-  }
-
-  unsubscribe(): Promise<void> {
-    commonEventManager.unsubscribe(this.subscriber)
-    if (this.unlock) {
-      this.unlock()
-      this.unlock = undefined
-    } else {
-      this.lock.revoke(this.context.abilityInfo.name)
-    }
-    return Promise.resolve()
-  }
-
-  private startContinuousTask(): Promise<void> {
-    const wantAgentInfo: wantAgent.WantAgentInfo = {
-      wants: [{
-        bundleName: this.context.applicationInfo.name,
-        abilityName: 'EntryAbility',
-      }],
-      actionType: wantAgent.OperationType.START_ABILITY,
-      requestCode: 0,
-      actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
-    }
-    return wantAgent.getWantAgent(wantAgentInfo).then((wantAgentObj: WantAgent) => {
-      backgroundTaskManager.on("continuousTaskCancel", (cancelInfo: backgroundTaskManager.ContinuousTaskCancelInfo) => { setTimeout(() => this.startContinuousTask(), 1000) })
-      return backgroundTaskManager.startBackgroundRunning(this.context, backgroundTaskManager.BackgroundMode.TASK_KEEPING, wantAgentObj)
+      },
+    ).catch((err: Error) => {
+      this.subscribed = false
+      throw err
     })
   }
 
+  unsubscribe(): Promise<void> {
+    if (this.subscribed && this.subscriber) {
+      this.subscribed = false
+      try {
+        commonEventManager.unsubscribe(this.subscriber)
+      } catch (_) {}
+    }
+    return this.stopContinuousTask().catch(() => {})
+  }
+
   private stopContinuousTask(): Promise<void> {
-    backgroundTaskManager.off("continuousTaskCancel")
-    return backgroundTaskManager.stopBackgroundRunning(this.context)
+    try {
+      backgroundTaskManager.off('continuousTaskCancel')
+    } catch (_) {}
+    return backgroundTaskManager.stopBackgroundRunning(this.context).catch(() => {})
   }
 }

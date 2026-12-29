@@ -14,11 +14,15 @@ ConfigPatch updateParams(Ref ref) {
     appSettingProvider.select((state) => state.trafficStatistics),
   );
   final developerBuild = ref.watch(isDeveloperBuildProvider);
+  final easyTierEnabled =
+      system.isOhos &&
+      !developerBuild &&
+      ref.watch(appSettingProvider.select((state) => state.easyTier.enable));
   return ref.watch(
     patchClashConfigProvider.select(
       (state) => configPatchOf(
         effectiveConfigOf(
-          state,
+          easyTierEnabled ? state.copyWith(mode: Mode.rule) : state,
           trafficStatistics: trafficStatistics,
           tunAllowed: !tunDisabled,
           developerBuild: developerBuild,
@@ -65,12 +69,27 @@ ConfigInputs configInputs(Ref ref) {
       ),
     ),
   );
+  final developerBuild = ref.watch(isDeveloperBuildProvider);
+  final easyTier = system.isOhos && !developerBuild
+      ? ref.watch(appSettingProvider.select((state) => state.easyTier))
+      : const EasyTierProps();
+  // Select ONLY route CIDRs — never peer telemetry or latency — so display
+  // refreshes cannot trigger profile rebuilds or Core reloads.
+  final easyTierLearnedCidrs = easyTier.enable
+      ? ref.watch(easyTierRoutesProvider.select((state) => state.activeCidrs))
+      : const <String>[];
+  final easyTierBlockedCidrs = easyTier.enable
+      ? ref.watch(easyTierRoutesProvider.select((state) => state.blockedCidrs))
+      : const <String>[];
   return ConfigInputs(
     patchConfig: ref.watch(patchClashConfigProvider),
     appendSystemDns: network.appendSystemDns,
     bypassPrivateRoute: network.bypassPrivateRoute,
     authentication: network.authentication,
     tailscale: ref.watch(tailscaleSettingProvider),
+    easyTier: easyTier,
+    easyTierLearnedCidrs: easyTierLearnedCidrs,
+    easyTierBlockedCidrs: easyTierBlockedCidrs,
   );
 }
 
@@ -268,6 +287,7 @@ SharedState sharedState(Ref ref) {
       (state) => (
         onlyStatisticsProxy: state.onlyStatisticsProxy,
         showStopAction: state.showNotificationStopAction,
+        openLogs: state.openLogs,
       ),
     ),
   );
@@ -275,6 +295,7 @@ SharedState sharedState(Ref ref) {
     currentProfileName: currentProfileName,
     onlyStatisticsProxy: appSetting.onlyStatisticsProxy,
     showStopAction: appSetting.showStopAction,
+    openLogs: appSetting.openLogs,
     stopText: currentAppLocalizations.stop,
     stopTip: currentAppLocalizations.stopVpn,
     startTip: currentAppLocalizations.startVpn,
@@ -347,6 +368,9 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
   );
   final vpnSetting = ref.watch(vpnSettingProvider);
   final developerBuild = ref.watch(isDeveloperBuildProvider);
+  final easyTier = system.isOhos && !developerBuild
+      ? ref.watch(appSettingProvider.select((state) => state.easyTier))
+      : const EasyTierProps();
   final routeAddress = ref.watch(vpnRouteAddressProvider.future);
   final modules = ref.watch(mitmModuleNetworkProvider.future);
   final tun = clashConfig.tun;
@@ -371,7 +395,25 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
     routeAddress: await routeAddress,
     mtu: tun.mtu,
     congestionController: tun.congestionController,
+    easyTier: easyTier,
+    easyTierRouteConfigTag: easyTier.enable
+        ? easyTierRouteConfigTag(easyTier)
+        : '',
   );
+}
+
+@riverpod
+Future<bool> ohosVpnRunning(Ref ref) async {
+  final enabled = ref.watch(vpnSettingProvider.select((state) => state.enable));
+  if (!system.isOhos || !enabled || ref.watch(isDeveloperBuildProvider)) {
+    return false;
+  }
+  final view = ref.watch(androidServiceViewProvider);
+  if (view.known) {
+    final last = view.last;
+    return last != null && last.run != null && !last.paused;
+  }
+  return ref.watch(isStartProvider);
 }
 
 @riverpod

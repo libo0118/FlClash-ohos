@@ -39,16 +39,18 @@ class System {
 
   bool get isAndroid => Platform.isAndroid;
 
+  bool get isOhos => Platform.operatingSystem == 'ohos';
+
   bool get isLinux => Platform.isLinux;
 
   bool get isTV => _isTV;
 
-  /// The OS major version: the API level on Android, the macOS major
+  /// The OS major version: the API level on Android/OHOS, the macOS major
   /// version, 10 on Windows 10 and 11 alike, and 0 elsewhere.
   Future<int> init(
     Future<({int sdkInt, bool isTelevision})> Function() androidDevice,
   ) async {
-    if (isAndroid) {
+    if (isAndroid || isOhos) {
       final info = await androidDevice();
       _isTV = info.isTelevision;
       return info.sdkInt;
@@ -157,7 +159,7 @@ class System {
   }
 
   Future<void> exit() async {
-    if (system.isAndroid) {
+    if (system.isAndroid || system.isOhos) {
       await SystemNavigator.pop();
     }
   }
@@ -166,6 +168,9 @@ class System {
 final system = System();
 
 String? windowsHelperCopyPath() {
+  if (!system.isWindows) {
+    return null;
+  }
   final programFiles = native.programFilesDir();
   return programFiles == null
       ? null

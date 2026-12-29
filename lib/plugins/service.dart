@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/api/channels/ffi_channel.dart';
+import 'package:fl_clash/core/api/channels/ohos_socket_channel.dart';
 import 'package:fl_clash/core/api/frame_channel.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -64,6 +65,8 @@ abstract mixin class ServiceListener {
 
   Future<bool> onServiceStart() async => false;
 
+  Future<void> onVpnCardAction(bool enable) async {}
+
   void onUsageKept() {}
 }
 
@@ -72,21 +75,34 @@ class Service {
   late MethodChannel methodChannel;
 
   @visibleForTesting
-  static SessionFrameChannel Function({void Function(int session)? onSession})
-  framesFactory = FfiFrameChannel.new;
+  static SessionFrameChannel Function({void Function(int session)? onSession})?
+  framesFactory;
 
   /// The frames of the Core's JSON-RPC session.
-  late final SessionFrameChannel frames = framesFactory(
-    onSession: _attachSession,
-  );
+  late final SessionFrameChannel frames = framesFactory != null
+      ? framesFactory!(onSession: _attachSession)
+      : system.isOhos
+      ? OhosSocketFrameChannel(resolveEndpoint: getSocketEndpoint)
+      : FfiFrameChannel(onSession: _attachSession);
 
   final ObserverList<ServiceListener> _listeners =
       ObserverList<ServiceListener>();
+  final StreamController<Map<String, dynamic>> _easyTierRoutesController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> _nativeLogsController =
+      StreamController<Map<String, dynamic>>.broadcast();
+
+  Stream<Map<String, dynamic>> get easyTierRoutesStream =>
+      _easyTierRoutesController.stream;
+
+  Stream<Map<String, dynamic>> get nativeLogsStream =>
+      _nativeLogsController.stream;
 
   int _commandRevision = 0;
   int _listener = 0;
   int minimumSeen = 0;
   void Function()? onUncertainDelivery;
+  Future<String> _syncStateChain = Future.value('');
 
   Stream<ServiceObservation> observe() {
     final id = ++_listener;
@@ -173,6 +189,23 @@ class Service {
         case 'usageKept':
           _dispatch('usage report', (listener) => listener.onUsageKept());
           break;
+        case 'vpnCardToggle':
+          for (final listener in List.of(_listeners)) {
+            await listener.onVpnCardAction(call.arguments == true);
+          }
+          break;
+        case 'easyTierRoutes':
+          final payload = _decodeDynamicMap(call.arguments);
+          if (payload != null) {
+            _easyTierRoutesController.add(payload);
+          }
+          break;
+        case 'nativeLog':
+          final payload = _decodeDynamicMap(call.arguments);
+          if (payload != null) {
+            _nativeLogsController.add(payload);
+          }
+          break;
         default:
           throw MissingPluginException();
       }
@@ -237,6 +270,50 @@ class Service {
     return await methodChannel.invokeMethod<String>('init') ?? '';
   }
 
+  /// Returns `{socketPath, token}` for HarmonyOS Concord local IPC socket, or
+  /// null when unavailable or running outside HarmonyOS.
+  Future<Map<String, String>?> getSocketEndpoint() async {
+    if (!system.isOhos) {
+      return null;
+    }
+    final raw = await methodChannel.invokeMapMethod<String, String>(
+      'getSocketEndpoint',
+    );
+    if (raw == null) {
+      return null;
+    }
+    final socketPath = raw['socketPath'];
+    final token = raw['token'];
+    if (socketPath == null ||
+        socketPath.isEmpty ||
+        token == null ||
+        token.isEmpty) {
+      return null;
+    }
+    return {'socketPath': socketPath, 'token': token};
+  }
+
+  Future<void> setEasyTierTelemetryActive(bool active) async {
+    if (!system.isOhos) {
+      return;
+    }
+    await methodChannel.invokeMethod<void>('setTelemetryActive', active);
+  }
+
+  Future<void> setVpnCardReady(bool ready) async {
+    if (!system.isOhos) {
+      return;
+    }
+    await methodChannel.invokeMethod<bool>('vpnCardReady', ready);
+  }
+
+  Future<void> completeVpnCardAction([String status = '']) async {
+    if (!system.isOhos) {
+      return;
+    }
+    await methodChannel.invokeMethod<bool>('vpnCardComplete', status);
+  }
+
   /// Tells the platform which session the engine owns, so that it ends with the engine.
   void _attachSession(int session) {
     unawaited(
@@ -251,12 +328,14 @@ class Service {
     );
   }
 
-  Future<String> syncState(SharedState state) async {
-    return await methodChannel.invokeMethod<String>(
-          'syncState',
-          json.encode(state),
-        ) ??
-        '';
+  Future<String> syncState(SharedState state) {
+    final encoded = json.encode(state);
+    final next = _syncStateChain.then((_) async {
+      return await methodChannel.invokeMethod<String>('syncState', encoded) ??
+          '';
+    });
+    _syncStateChain = next.catchError((_) => '');
+    return next;
   }
 
   Future<void> _recordingSwitch = Future.value();
@@ -297,4 +376,17 @@ class Service {
   }
 }
 
-Service? get service => system.isAndroid ? Service() : null;
+Map<String, dynamic>? _decodeDynamicMap(Object? raw) {
+  if (raw is Map) {
+    return Map<String, dynamic>.from(raw);
+  }
+  if (raw is String && raw.isNotEmpty) {
+    final decoded = json.decode(raw);
+    if (decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+  }
+  return null;
+}
+
+Service? get service => system.isAndroid || system.isOhos ? Service() : null;

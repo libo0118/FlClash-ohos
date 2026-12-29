@@ -20,6 +20,7 @@ class CoreLib extends CoreBackend {
   static CoreLib? _instance;
 
   final Service _service;
+  final SessionFrameChannel _frames;
 
   @override
   final CoreApi api;
@@ -35,8 +36,16 @@ class CoreLib extends CoreBackend {
   bool get _closed => _closeOperation != null;
 
   @visibleForTesting
-  CoreLib.scoped(this._service, {CoreApi? api})
-    : api = api ?? RpcCoreApi(CoreClient(_service.frames)) {
+  factory CoreLib.scoped(
+    Service service, {
+    CoreApi? api,
+    SessionFrameChannel? frames,
+  }) {
+    return CoreLib._(service, frames ?? service.frames, api: api);
+  }
+
+  CoreLib._(this._service, this._frames, {CoreApi? api})
+    : api = api ?? RpcCoreApi(CoreClient(_frames)) {
     _watchSession();
   }
 
@@ -44,7 +53,7 @@ class CoreLib extends CoreBackend {
   Stream<String> get crashes => _crashController.stream;
 
   void _watchSession() {
-    _sessionEvents = _service.frames.events.listen((event) {
+    _sessionEvents = _frames.events.listen((event) {
       if (event is ChannelDisconnected && _connected && !_closed) {
         commonPrint.log(
           'Core session lost (${Abi.current()}, generation ${event.generation}): ${event.error}',
@@ -110,7 +119,10 @@ class CoreLib extends CoreBackend {
       return _superseded(revision);
     }
     try {
-      _service.frames.connect();
+      _frames.connect();
+      if (system.isOhos) {
+        await _frames.waitUntilConnected(const Duration(seconds: 8));
+      }
     } finally {
       elapsed('frames.connect');
     }
@@ -148,7 +160,7 @@ class CoreLib extends CoreBackend {
 
   void _disconnect() {
     _connected = false;
-    _service.frames.disconnect();
+    _frames.disconnect();
   }
 
   CoreLifecycleResult _superseded(int revision) => CoreLifecycleResult(
@@ -196,4 +208,4 @@ class CoreLib extends CoreBackend {
   Service get androidService => _service;
 }
 
-CoreLib? get coreLib => system.isAndroid ? CoreLib() : null;
+CoreLib? get coreLib => (system.isAndroid || system.isOhos) ? CoreLib() : null;

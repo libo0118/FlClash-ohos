@@ -20,9 +20,16 @@ class AndroidManager extends ConsumerStatefulWidget {
 
 class _AndroidContainerState extends ConsumerState<AndroidManager>
     with ServiceListener {
+  bool _cardActionPending = false;
+
   @override
   void initState() {
     super.initState();
+    if (system.isOhos) {
+      ref.listenManual(initProvider, (prev, next) {
+        unawaited(service?.setVpnCardReady(next));
+      }, fireImmediately: true);
+    }
     ref.listenManual(appSettingProvider.select((state) => state.hidden), (
       prev,
       next,
@@ -47,7 +54,15 @@ class _AndroidContainerState extends ConsumerState<AndroidManager>
         debouncer.call(FunctionTag.saveSharedFile, () async {
           await preferences.saveShareState(ref.read(sharedStateProvider));
         }, duration: const Duration(seconds: 1));
-        service?.syncState(next);
+        unawaited(
+          service?.syncState(next).catchError((Object error) {
+            commonPrint.log(
+              'syncState failed: ${compactError(error)}',
+              logLevel: LogLevel.warning,
+            );
+            return '';
+          }),
+        );
       }
     });
     ref.listenManual(
@@ -95,6 +110,9 @@ class _AndroidContainerState extends ConsumerState<AndroidManager>
       app?.onPackagesChanged = null;
     }
     service?.removeListener(this);
+    if (system.isOhos) {
+      unawaited(service?.setVpnCardReady(false));
+    }
     super.dispose();
   }
 
@@ -123,6 +141,39 @@ class _AndroidContainerState extends ConsumerState<AndroidManager>
           .read(setupActionProvider.notifier)
           .resetTrafficOnServiceStop(revision, control),
     );
+  }
+
+  @override
+  Future<void> onVpnCardAction(bool enable) async {
+    if (!system.isOhos || _cardActionPending) {
+      return;
+    }
+    _cardActionPending = true;
+    var status = '';
+    try {
+      if (!ref.read(initProvider) ||
+          (enable &&
+              (ref.read(profilesProvider).isEmpty ||
+                  !ref.read(vpnSettingProvider).enable))) {
+        status = 'openRequired';
+      } else {
+        final setup = ref.read(setupActionProvider.notifier);
+        await service?.syncState(ref.read(sharedStateProvider));
+        final started = await setup.setRunning(enable);
+        if (!started && enable) {
+          status = 'failed';
+        }
+      }
+    } catch (error) {
+      commonPrint.log(
+        'VPN card action failed: ${compactError(error)}',
+        logLevel: LogLevel.warning,
+      );
+      status = 'failed';
+    } finally {
+      _cardActionPending = false;
+      await service?.completeVpnCardAction(status);
+    }
   }
 
   @override

@@ -40,6 +40,48 @@ export class GlobalState {
   set excludeState(state: boolean) {
     AppStorage.setOrCreate('exclude_state', state)
   }
+  get socketPath(): string {
+    if (!AppStorage.has('concord_socket_path')) AppStorage.setOrCreate('concord_socket_path', '')
+    return AppStorage.get<string>('concord_socket_path') as string
+  }
+  set socketPath(value: string) {
+    AppStorage.setOrCreate('concord_socket_path', value)
+  }
+  get socketToken(): string {
+    if (!AppStorage.has('concord_socket_token')) AppStorage.setOrCreate('concord_socket_token', '')
+    return AppStorage.get<string>('concord_socket_token') as string
+  }
+  set socketToken(value: string) {
+    AppStorage.setOrCreate('concord_socket_token', value)
+  }
+  get observationSeq(): number {
+    if (!AppStorage.has('service_obs_seq')) AppStorage.setOrCreate('service_obs_seq', 0)
+    return AppStorage.get<number>('service_obs_seq') as number
+  }
+  set observationSeq(value: number) {
+    AppStorage.setOrCreate('service_obs_seq', value)
+  }
+  get observationIntent(): number {
+    if (!AppStorage.has('service_obs_intent')) AppStorage.setOrCreate('service_obs_intent', 0)
+    return AppStorage.get<number>('service_obs_intent') as number
+  }
+  set observationIntent(value: number) {
+    AppStorage.setOrCreate('service_obs_intent', value)
+  }
+  get observationGeneration(): number {
+    if (!AppStorage.has('service_obs_generation')) AppStorage.setOrCreate('service_obs_generation', 1)
+    return AppStorage.get<number>('service_obs_generation') as number
+  }
+  set observationGeneration(value: number) {
+    AppStorage.setOrCreate('service_obs_generation', value)
+  }
+  get observationSerial(): number {
+    if (!AppStorage.has('service_obs_serial')) AppStorage.setOrCreate('service_obs_serial', 0)
+    return AppStorage.get<number>('service_obs_serial') as number
+  }
+  set observationSerial(value: number) {
+    AppStorage.setOrCreate('service_obs_serial', value)
+  }
 }
 
 export const globalState = new GlobalState()

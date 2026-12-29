@@ -632,7 +632,7 @@ class NetworkListView extends StatelessWidget {
   Widget build(BuildContext context) {
     return SectionsView(
       children: [
-        if (system.isAndroid) const VpnSections(),
+        if (system.isAndroid || system.isOhos) const VpnSections(),
         if (system.isDesktop) const SystemProxySection(),
         const NetworkOptionsSection(),
         TunSection(

@@ -324,6 +324,8 @@ abstract class VpnOptions with _$VpnOptions {
     @JsonKey(name: 'routes') @Default([]) List<String> routeAddress,
     @Default(0) int mtu,
     @Default('') String congestionController,
+    @Default(EasyTierProps()) EasyTierProps easyTier,
+    @Default('') String easyTierRouteConfigTag,
   }) = _VpnOptions;
 
   factory VpnOptions.fromJson(Map<String, Object?> json) =>
@@ -351,6 +353,8 @@ extension VpnOptionsExt on VpnOptions {
       inet6Address: ipv6 ? inet6Address : '',
       port: systemProxy ? port : 0,
       bypassDomain: systemProxy ? bypassDomain : const [],
+      easyTier: easyTier.enable ? easyTier : const EasyTierProps(),
+      easyTierRouteConfigTag: easyTier.enable ? easyTierRouteConfigTag : '',
       accessControlProps: accessControl.enable
           ? AccessControlProps(
               enable: true,

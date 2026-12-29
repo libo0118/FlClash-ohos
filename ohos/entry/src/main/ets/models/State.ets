@@ -33,7 +33,10 @@ export class VpnOptions {
   bypassDomain: string[] = []
   stack: string = ""
   routeAddress: string[] = []
-  mtu: number = 9000
+  routes: string[] = []
+  inet4Address: string = ''
+  inet6Address: string = ''
+  mtu: number = 1400
   congestionController: string = ''
   easyTier: EasyTierProps = new EasyTierProps()
   easyTierRouteConfigTag: string = ''
@@ -43,11 +46,36 @@ export class VpnOptions {
 }
 
 export class SetupParams {
-  'test-url': string = ""
-  'selected-map': Record<string, string> = {}
+  testUrl: string = ""
+  selectedMap: Record<string, string> = {}
 
   constructor() {
   }
+}
+
+export class ServiceRunId {
+  generation: number = 0
+  serial: number = 0
+}
+
+export class ServiceRunSnapshot {
+  options: VpnOptions = new VpnOptions()
+  startedAt: number = 0
+}
+
+export class ServiceObservation {
+  seq: number = 0
+  intent: number = 0
+  wanted: boolean = false
+  paused: boolean = false
+  settled: boolean = true
+  owner: number | null = null
+  failure: string | null = null
+  failureMessage: string | null = null
+  failedControl: number | null = null
+  failedOperation: number | null = null
+  run: ServiceRunId | null = null
+  actual: ServiceRunSnapshot | null = null
 }
 
 export class State {
@@ -57,6 +85,11 @@ export class State {
   currentProfileName: string = "FlClash"
   stopText: string = "Stop"
   onlyStatisticsProxy: boolean = false
+  openLogs: boolean = false
+  showStopAction: boolean = true
+  mitm: boolean = false
+  externalController: string = ""
+  externalControllerCors: boolean = false
   vpnOptions: VpnOptions | null = null
   setupParams: SetupParams | null = null
 

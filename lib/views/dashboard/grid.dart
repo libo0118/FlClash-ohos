@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
@@ -25,7 +26,8 @@ extension DashboardWidgetGrid on DashboardWidget {
     DashboardWidget.connectionStats ||
     DashboardWidget.intranetIp ||
     DashboardWidget.memoryInfo ||
-    DashboardWidget.usageToday => false,
+    DashboardWidget.usageToday ||
+    DashboardWidget.easyTier => false,
   };
 
   double gridRowHeight(DashboardRowHeights heights) => switch (this) {
@@ -38,7 +40,8 @@ extension DashboardWidgetGrid on DashboardWidget {
     DashboardWidget.profiles ||
     DashboardWidget.intranetIp ||
     DashboardWidget.memoryInfo ||
-    DashboardWidget.usageToday => heights.middle,
+    DashboardWidget.usageToday ||
+    DashboardWidget.easyTier => heights.middle,
     DashboardWidget.proxyGroups ||
     DashboardWidget.connectionStats => heights.summary,
   };
@@ -55,7 +58,8 @@ extension DashboardWidgetGrid on DashboardWidget {
     DashboardWidget.connectionStats ||
     DashboardWidget.intranetIp ||
     DashboardWidget.memoryInfo ||
-    DashboardWidget.usageToday => true,
+    DashboardWidget.usageToday ||
+    DashboardWidget.easyTier => true,
   };
 
   /// The outline of what [gridCard] draws, or null where that is no one card.
@@ -78,7 +82,8 @@ extension DashboardWidgetGrid on DashboardWidget {
         const SpeedCard(direction: TrafficDirection.download),
       ),
       DashboardWidget.outboundMode => const OutboundModeBar(),
-      DashboardWidget.vpnButton => const VpnTile(),
+      DashboardWidget.vpnButton =>
+        system.isOhos ? const OhosVpnCard() : const VpnTile(),
       DashboardWidget.networkTakeover => pair(
         const NetworkTakeoverTile(TakeoverSwitch.systemProxy),
         const NetworkTakeoverTile(TakeoverSwitch.tun),
@@ -97,6 +102,7 @@ extension DashboardWidgetGrid on DashboardWidget {
       DashboardWidget.intranetIp => const IntranetIpCard(),
       DashboardWidget.memoryInfo => const MemoryInfo(),
       DashboardWidget.usageToday => const UsageTodayCard(),
+      DashboardWidget.easyTier => const EasyTierDashboardTile(),
     };
   }
 }

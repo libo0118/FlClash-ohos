@@ -11,8 +11,21 @@ const MAX_ROUTE_CANDIDATES = 4096
 const MAX_PEER_SNAPSHOTS = 512
 const PEER_PROTOCOLS = ['tcp', 'udp', 'ws', 'wss', 'quic', 'wg', 'faketcp', 'ring', 'unix']
 
+// Adaptive polling intervals to eliminate idle wakeups:
+// - Active foreground telemetry (EasyTier page/tile visible): 3s
+// - Screen on, background / other page (CIDR route watch only): 30s
+// - Screen off (CIDR route watch only, no telemetry/logs): 60s
+const POLL_INTERVAL_TELEMETRY_MS = 3000
+const POLL_INTERVAL_BACKGROUND_MS = 30000
+const POLL_INTERVAL_SCREEN_OFF_MS = 60000
+
 export type EasyTierRouteStatus = 'starting' | 'ready' | 'stopped'
 export type EasyTierPeerStatus = EasyTierRouteStatus | 'unavailable'
+
+export interface EasyTierStartOptions {
+  processProtected?: boolean
+  logsEnabled?: boolean
+}
 
 export interface EasyTierPeerSnapshot {
   peerId: string
@@ -116,6 +129,7 @@ interface RuntimeState {
 export default class EasyTierManager {
   private active: boolean = false
   private nativeStarted: boolean = false
+  private processProtected: boolean = false
   private generation: number = 0
   private pump: Promise<void> | undefined
   private failure: Error | undefined
@@ -123,7 +137,7 @@ export default class EasyTierManager {
   private configRoot: string
   private onFailure: () => void
   private onLog: (level: string, message: string) => void
-  private logTimer: number | undefined
+  private pollTimer: number | undefined
   private recentLogs: string[] = []
   private logReadFailed: boolean = false
   private failureLogged: boolean = false
@@ -133,12 +147,19 @@ export default class EasyTierManager {
   private routeRevision: number = 0
   private routeStatus: EasyTierRouteStatus | undefined
   private routeCidrs: string[] = []
+  private lastTelemetrySignature: string = ''
   private routesReady: boolean = false
-  private nextRouteRead: number = 0
   private routeReadFailed: boolean = false
+  private telemetryActive: boolean = false
+  private screenOn: boolean = true
+  private logsEnabled: boolean = false
 
-  constructor(configRoot: string, onFailure: () => void, onLog: (level: string, message: string) => void,
-    onRoutes: (snapshot: EasyTierRouteSnapshot) => void) {
+  constructor(
+    configRoot: string,
+    onFailure: () => void,
+    onLog: (level: string, message: string) => void,
+    onRoutes: (snapshot: EasyTierRouteSnapshot) => void,
+  ) {
     this.configRoot = configRoot
     this.onFailure = onFailure
     this.onLog = onLog
@@ -148,7 +169,7 @@ export default class EasyTierManager {
   private log(level: string, message: string): void {
     try {
       this.onLog(level, sanitizeStartupMessage(message, this.networkSecret).slice(0, 2400))
-    } catch (logError) {
+    } catch (_) {
       // 日志传输失败不能改变网络生命周期。
     }
   }
@@ -159,6 +180,16 @@ export default class EasyTierManager {
     this.log('error', message)
   }
 
+  private syncNativeLogCapture(): void {
+    if (!this.nativeStarted && !this.active) return
+    // Keep core log capture enabled during startup or when the user explicitly
+    // enabled logs while the screen is on.
+    const shouldCapture = !this.routesReady || (this.logsEnabled && this.screenOn)
+    try {
+      easyTier.configureLogManager(shouldCapture, false)
+    } catch (_) {}
+  }
+
   private drainNativeLogs(discard: boolean = false): void {
     try {
       const lines = easyTier.drainLogLines()
@@ -166,10 +197,13 @@ export default class EasyTierManager {
         this.recentLogs = []
         return
       }
+      if (lines.length === 0) return
+      const shouldEmit = !this.routesReady || (this.logsEnabled && this.screenOn)
       for (const line of lines) {
         const safeLine = sanitizeStartupMessage(line, this.networkSecret)
         this.recentLogs.push(safeLine.slice(0, 240))
         if (this.recentLogs.length > 6) this.recentLogs.shift()
+        if (!shouldEmit) continue
         const nativeLevel = Number(line.slice(0, line.indexOf('[')))
         // native_log.rs: TRACE=2, DEBUG=3, INFO=4, ERROR=5, WARN=6。
         const level = nativeLevel === 5 ? 'error' : nativeLevel === 6 ? 'warning' :
@@ -184,25 +218,60 @@ export default class EasyTierManager {
     }
   }
 
-  private stopLogTimer(): void {
-    if (this.logTimer !== undefined) clearInterval(this.logTimer)
-    this.logTimer = undefined
+  private currentPollIntervalMs(): number {
+    if (!this.screenOn) return POLL_INTERVAL_SCREEN_OFF_MS
+    if (this.telemetryActive) return POLL_INTERVAL_TELEMETRY_MS
+    return POLL_INTERVAL_BACKGROUND_MS
   }
 
-  private startLogTimer(generation: number): void {
-    this.stopLogTimer()
-    this.logTimer = setInterval(() => {
-      if (generation !== this.generation) return
-      if (!this.active) {
-        this.stopLogTimer()
-        return
+  private stopPollTimer(): void {
+    if (this.pollTimer !== undefined) clearTimeout(this.pollTimer)
+    this.pollTimer = undefined
+  }
+
+  private schedulePoll(generation: number, immediate: boolean = false): void {
+    this.stopPollTimer()
+    if (!this.active || generation !== this.generation) return
+    const delay = immediate ? 0 : this.currentPollIntervalMs()
+    this.pollTimer = setTimeout(() => {
+      this.pollTimer = undefined
+      if (!this.active || generation !== this.generation) return
+      if (this.logsEnabled && this.screenOn) {
+        this.drainNativeLogs()
       }
-      this.drainNativeLogs()
-      if (this.routesReady && Date.now() >= this.nextRouteRead) {
-        this.nextRouteRead = Date.now() + 2000
+      if (this.routesReady) {
         this.refreshRoutes(generation)
       }
-    }, 1000)
+      this.schedulePoll(generation, false)
+    }, delay)
+  }
+
+  setTelemetryActive(active: boolean): void {
+    if (this.telemetryActive === active) return
+    this.telemetryActive = active
+    if (this.active && this.routesReady) {
+      // Immediately publish fresh telemetry when the user opens EasyTier UI,
+      // and relax polling immediately when they leave.
+      this.schedulePoll(this.generation, active && this.screenOn)
+    }
+  }
+
+  setScreenOn(on: boolean): void {
+    if (this.screenOn === on) return
+    this.screenOn = on
+    this.syncNativeLogCapture()
+    if (this.active && this.routesReady) {
+      this.schedulePoll(this.generation, on && this.telemetryActive)
+    }
+  }
+
+  setLogsEnabled(enabled: boolean): void {
+    if (this.logsEnabled === enabled) return
+    this.logsEnabled = enabled
+    this.syncNativeLogCapture()
+    if (enabled && this.active && this.screenOn) {
+      this.drainNativeLogs()
+    }
   }
 
   private readRuntimeInstance(): RuntimeInstance | undefined {
@@ -336,26 +405,41 @@ export default class EasyTierManager {
     return Array.from(new Set<string>(candidates)).sort()
   }
 
-  private publishRoutes(status: EasyTierRouteStatus, cidrs: string[], telemetry?: EasyTierPeerTelemetry,
-    heartbeat: boolean = false): void {
+  private telemetrySignature(peerStatus: EasyTierPeerStatus, telemetry?: EasyTierPeerTelemetry): string {
+    return JSON.stringify([peerStatus, telemetry?.virtualIpv4 ?? null, telemetry?.peers ?? []])
+  }
+
+  private publishRoutes(
+    status: EasyTierRouteStatus,
+    cidrs: string[],
+    telemetry?: EasyTierPeerTelemetry,
+    allowTelemetryPush: boolean = false,
+  ): void {
+    if (!this.routeSessionId) return
     const routeChanged = status !== this.routeStatus || cidrs.join('\n') !== this.routeCidrs.join('\n')
-    if (!this.routeSessionId || (!routeChanged && !heartbeat)) return
+    const peerStatus: EasyTierPeerStatus = telemetry ? 'ready' : status === 'ready' ? 'unavailable' : status
+    const nextTelemetrySig = this.telemetrySignature(peerStatus, telemetry)
+    const telemetryChanged = allowTelemetryPush && nextTelemetrySig !== this.lastTelemetrySignature
+    // Never push idle heartbeats when neither routes nor active foreground telemetry changed.
+    if (!routeChanged && !telemetryChanged) return
+
     this.routeStatus = status
     this.routeCidrs = cidrs.slice()
+    this.lastTelemetrySignature = nextTelemetrySig
     const snapshot: EasyTierRouteSnapshot = {
       sessionId: this.routeSessionId,
       configTag: this.routeConfigTag,
       revision: ++this.routeRevision,
       status,
       cidrs: cidrs.slice(),
-      peerStatus: telemetry ? 'ready' : status === 'ready' ? 'unavailable' : status,
+      peerStatus,
       virtualIpv4: telemetry?.virtualIpv4 ?? null,
       peers: telemetry?.peers ?? [],
       capturedAt: Date.now(),
     }
     try {
       this.onRoutes(snapshot)
-    } catch (routeError) {
+    } catch (_) {
       this.log('warning', '路由事件传输失败，保留最新快照')
     }
     if (routeChanged && status === 'ready') this.log('info', `自动路由快照已更新，网段数=${cidrs.length}`)
@@ -363,11 +447,16 @@ export default class EasyTierManager {
 
   private unavailableRoutes(generation: number): void {
     if (this.active && generation === this.generation) {
-      this.publishRoutes(this.routeStatus ?? 'starting', this.routeCidrs, undefined, true)
+      this.publishRoutes(
+        this.routeStatus ?? 'starting',
+        this.routeCidrs,
+        undefined,
+        this.telemetryActive && this.screenOn,
+      )
     }
   }
 
-  private updateRoutes(instance: RuntimeInstance, generation: number): void {
+  private updateRoutes(instance: RuntimeInstance, generation: number, forceTelemetry: boolean = false): void {
     if (!this.active || generation !== this.generation) return
     if (!this.hasLivePeer(instance) || instance.errorMessage) {
       this.unavailableRoutes(generation)
@@ -375,15 +464,20 @@ export default class EasyTierManager {
     }
     try {
       const cidrs = this.readRouteCidrs(instance)
+      const collectTelemetry = forceTelemetry || (this.telemetryActive && this.screenOn)
       let telemetry: EasyTierPeerTelemetry | undefined
-      try {
-        telemetry = this.readPeerTelemetry(instance)
-      } catch (telemetryError) {
-        // Display data must not prevent valid route updates.
+      if (collectTelemetry) {
+        try {
+          telemetry = this.readPeerTelemetry(instance)
+        } catch (_) {
+          // Display data must not prevent valid route updates.
+        }
       }
-      if (this.active && generation === this.generation) this.publishRoutes('ready', cidrs, telemetry, true)
+      if (this.active && generation === this.generation) {
+        this.publishRoutes('ready', cidrs, telemetry, collectTelemetry)
+      }
       this.routeReadFailed = false
-    } catch (routeError) {
+    } catch (_) {
       if (!this.routeReadFailed) this.log('warning', '读取自动路由快照失败，保留已有网段')
       this.routeReadFailed = true
       this.unavailableRoutes(generation)
@@ -395,14 +489,19 @@ export default class EasyTierManager {
       const instance = this.readRuntimeInstance()
       if (instance) this.updateRoutes(instance, generation)
       else this.unavailableRoutes(generation)
-    } catch (routeError) {
+    } catch (_) {
       if (!this.routeReadFailed) this.log('warning', '读取自动路由快照失败，保留已有网段')
       this.routeReadFailed = true
       this.unavailableRoutes(generation)
     }
   }
 
-  async start(props: EasyTierProps, connection: vpnExtension.VpnConnection, configTag: string = ''): Promise<void> {
+  async start(
+    props: EasyTierProps,
+    connection: vpnExtension.VpnConnection,
+    configTag: string = '',
+    options?: EasyTierStartOptions,
+  ): Promise<void> {
     let stage = 'EasyTier 清理上次实例'
     try {
       this.log('info', stage)
@@ -411,19 +510,24 @@ export default class EasyTierManager {
       await stopping
       if (stopGeneration !== this.generation) throw new Error('EasyTier 启动已取消')
       if (!props.enable) return
+
       this.networkSecret = props.networkSecret
+      this.processProtected = options?.processProtected === true
+      this.logsEnabled = options?.logsEnabled === true
       this.routeSessionId = util.generateRandomUUID(true)
       this.routeConfigTag = configTag
       this.routeRevision = 0
       this.routeStatus = undefined
       this.routeCidrs = []
+      this.lastTelemetrySignature = ''
       this.routesReady = false
       this.routeReadFailed = false
       this.publishRoutes('starting', [])
       this.failure = undefined
       this.failureLogged = false
       this.logReadFailed = false
-      this.log('info', '初始化内核日志（仅内存）')
+
+      this.log('info', '初始化内核日志（启动期内存捕获）')
       try {
         easyTier.initTracingSubscriber()
         easyTier.configureLogManager(true, false)
@@ -431,6 +535,7 @@ export default class EasyTierManager {
         this.log('warning', startupErrorMessage('初始化内核日志失败', logError as Error, this.networkSecret))
       }
       this.drainNativeLogs(true)
+
       stage = 'EasyTier 初始化配置'
       this.log('info', stage)
       if (!easyTier.initConfigStore(this.configRoot)) {
@@ -443,14 +548,19 @@ export default class EasyTierManager {
       config.disable_ipv6 = props.ipv6 !== true
       this.active = true
       const generation = ++this.generation
-      this.startLogTimer(generation)
-      stage = 'EasyTier 启用套接字保护'
-      this.log('info', stage)
-      if (!easyTier.enableSocketProtection()) {
-        this.active = false
-        throw new Error('套接字保护未启用')
+
+      if (this.processProtected) {
+        this.log('info', 'EasyTier 使用进程级网络保护，跳过逐套接字保护泵')
+      } else {
+        stage = 'EasyTier 启用套接字保护'
+        this.log('info', stage)
+        if (!easyTier.enableSocketProtection()) {
+          this.active = false
+          throw new Error('套接字保护未启用')
+        }
+        this.pump = this.protectSockets(connection, generation)
       }
-      this.pump = this.protectSockets(connection, generation)
+
       this.nativeStarted = true
       stage = 'EasyTier 启动内核'
       this.log('info', stage)
@@ -461,6 +571,8 @@ export default class EasyTierManager {
       stage = 'EasyTier 等待节点连接'
       this.log('info', stage)
       await this.waitForPeer(generation)
+      this.syncNativeLogCapture()
+      this.schedulePoll(generation, false)
       this.log('info', '启动完成，内置 SOCKS5 端口 17890')
     } catch (error) {
       let message = this.failure?.message ?? this.captureFailure(stage, error as Error)
@@ -486,12 +598,14 @@ export default class EasyTierManager {
   }
 
   cancel(): void {
-    this.stopLogTimer()
+    this.stopPollTimer()
     this.active = false
     this.routesReady = false
     this.publishRoutes('stopped', [])
     ++this.generation
-    if (this.pump || this.nativeStarted) easyTier.failSocketProtection()
+    if (!this.processProtected && (this.pump || this.nativeStarted)) {
+      try { easyTier.failSocketProtection() } catch (_) {}
+    }
   }
 
   async stop(): Promise<void> {
@@ -510,8 +624,12 @@ export default class EasyTierManager {
       }
       this.nativeStarted = false
     }
-    if (hadWork) this.log('info', '关闭套接字保护')
-    easyTier.disableSocketProtection()
+    if (!this.processProtected) {
+      if (hadWork) this.log('info', '关闭套接字保护')
+      try { easyTier.disableSocketProtection() } catch (_) {}
+    }
+    try { easyTier.configureLogManager(false, false) } catch (_) {}
+    this.processProtected = false
     if (hadWork) {
       this.drainNativeLogs()
       this.log('info', '清理完成')
@@ -575,8 +693,7 @@ export default class EasyTierManager {
       if (instance?.errorMessage) throw new Error(instance.errorMessage)
       if (instance && this.hasLivePeer(instance)) {
         this.routesReady = true
-        this.nextRouteRead = Date.now() + 2000
-        this.updateRoutes(instance, generation)
+        this.updateRoutes(instance, generation, true)
         return
       }
       if (Date.now() >= deadline) throw new Error('节点连接超时（30 秒）')

@@ -6,6 +6,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
+import 'package:fl_clash/views/access_ohos.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
@@ -22,7 +23,7 @@ class _AccessViewState extends ConsumerState<AccessView>
     with RouteSettledMixin<AccessView> {
   late List<String> _pinedList;
   bool _installedAppsPermissionGranted = true;
-  late bool _loaded = ref.read(packagesProvider).isNotEmpty;
+  late bool _loaded = system.isOhos || ref.read(packagesProvider).isNotEmpty;
 
   @override
   void initState() {
@@ -52,6 +53,9 @@ class _AccessViewState extends ConsumerState<AccessView>
   }
 
   Future<void> _loadPackages() async {
+    if (system.isOhos) {
+      return;
+    }
     final action = ref.read(systemActionProvider.notifier);
     await action.getPackages();
     final granted = await action.isInstalledAppsPermissionGranted();
@@ -189,7 +193,14 @@ class _AccessViewState extends ConsumerState<AccessView>
   }
 
   AccessControlProps _withSortedList(AccessControlProps accessControl) =>
-      accessControl.copyWithNewList([...accessControl.currentList]..sort());
+      accessControl.copyWithNewList(
+        accessControl.currentList
+            .map((item) => item.trim())
+            .where((item) => item.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort(),
+      );
 
   void _handleSave() {
     final accessControl = ref.read(accessControlStateProvider);
@@ -200,6 +211,20 @@ class _AccessViewState extends ConsumerState<AccessView>
             accessControlProps: _withSortedList(accessControl),
           ),
         );
+  }
+
+  Future<void> _handlePickFromSystem() async {
+    final changed = await pickOhosPackagesFromSystem(ref);
+    if (changed && mounted) {
+      _pinList();
+    }
+  }
+
+  Future<void> _handleManualEditPackages() async {
+    final changed = await editOhosDefinedPackages(context, ref);
+    if (changed && mounted) {
+      _pinList();
+    }
   }
 
   Future<void> _exportToClipboard() async {
@@ -214,16 +239,20 @@ class _AccessViewState extends ConsumerState<AccessView>
   Future<void> _importFormClipboard() async {
     final appLocalizations = context.appLocalizations;
     await globalState.safeRun(() async {
-      final data = await Clipboard.getData('text/plain');
-      final text = data?.text;
-      if (text == null) return;
-      final list = _parsePackageNames(text);
-      if (list.isEmpty) {
-        throw MessageException(appLocalizations.clipboardNoPackageNames);
-      }
-      ref
-          .read(accessControlStateProvider.notifier)
-          .update((state) => state.copyWithNewList(list));
+      final result = await importPackagesFromClipboard(
+        ref,
+        emptyMessage: appLocalizations.clipboardNoPackageNames,
+      );
+      if (result == null || !mounted) return;
+      _pinList();
+      final message = result.invalidCount > 0
+          ? '${appLocalizations.accessControlImportSuccess(result.imported)} '
+                '${appLocalizations.accessControlImportInvalid}'
+          : appLocalizations.accessControlImportSuccess(result.imported);
+      dialogs.showBanner(
+        message,
+        level: result.invalidCount > 0 ? BannerLevel.warning : BannerLevel.info,
+      );
     });
   }
 
@@ -302,11 +331,23 @@ class _AccessViewState extends ConsumerState<AccessView>
         glyph: AppGlyphs.moreCircle,
         label: appLocalizations.action,
         subItems: [
-          PopupMenuItem(
-            glyph: AppGlyphs.sparkle,
-            label: appLocalizations.intelligentSelected,
-            onPressed: _intelligentSelected,
-          ),
+          if (system.isOhos) ...[
+            PopupMenuItem(
+              glyph: AppGlyphs.appsList,
+              label: appLocalizations.pickAppsFromSystem,
+              onPressed: _handlePickFromSystem,
+            ),
+            PopupMenuItem(
+              glyph: AppGlyphs.edit,
+              label: appLocalizations.manualEditPackages,
+              onPressed: _handleManualEditPackages,
+            ),
+          ] else
+            PopupMenuItem(
+              glyph: AppGlyphs.sparkle,
+              label: appLocalizations.intelligentSelected,
+              onPressed: _intelligentSelected,
+            ),
           PopupMenuItem(
             glyph: AppGlyphs.copy,
             label: appLocalizations.clipboardExport,
@@ -367,10 +408,17 @@ class _AccessViewState extends ConsumerState<AccessView>
   Widget build(BuildContext context) {
     final isLoading = ref.watch(loadingProvider(LoadingTag.access));
     final query = SearchQuery(ref.watch(queryProvider(QueryTag.access)));
-    final packages = ref.watch(packagesProvider);
     final accessControl = ref.watch(
       accessControlStateProvider.select(_withoutLists),
     );
+    final easyTierEnabled = system.isOhos
+        ? ref.watch(
+            appSettingProvider.select((state) => state.easyTier.enable),
+          )
+        : false;
+    final packages = system.isOhos
+        ? definedPackagesToList(ref.watch(definedPackagesProvider))
+        : ref.watch(packagesProvider);
     final viewPackages = packages
         .getViewList(
           pinedList: _pinedList,
@@ -384,9 +432,9 @@ class _AccessViewState extends ConsumerState<AccessView>
       for (var i = 0; i < viewPackages.length; i++)
         viewPackages[i].packageName: i,
     };
-    final viewPackageNames = indices.keys;
+    final viewPackageNames = indices.keys.toSet();
     final needsInstalledAppsPermission =
-        packages.isEmpty && !_installedAppsPermissionGranted;
+        !system.isOhos && packages.isEmpty && !_installedAppsPermissionGranted;
     // Only a choice of the user's changes the bar: a list still loading or
     // filtered empty disables select all instead of taking it away.
     final selectAllAction =
@@ -410,6 +458,8 @@ class _AccessViewState extends ConsumerState<AccessView>
         (state) => _withSortedList(state) != saved,
       ),
     );
+    final showEasyTierWarning =
+        system.isOhos && easyTierEnabled && accessControl.enable;
     return PopGuard(
       onPop: hasChanges
           ? (_) {
@@ -437,6 +487,7 @@ class _AccessViewState extends ConsumerState<AccessView>
             : FloatingFootBar(
                 bar: _AccessStatus(
                   accessControl: accessControl,
+                  visiblePackageNames: viewPackageNames,
                   installedPackageNames: {
                     for (final package in packages) package.packageName,
                   },
@@ -446,13 +497,20 @@ class _AccessViewState extends ConsumerState<AccessView>
                   onEnable: () =>
                       _update((state) => state.copyWith(enable: true)),
                 ),
-                body: DisabledMask(
-                  status: !accessControl.enable,
-                  child: _buildContent(
-                    packages: viewPackages,
-                    indices: indices,
-                    isSearching: query.isNotEmpty,
-                  ),
+                body: Column(
+                  children: [
+                    if (showEasyTierWarning) const EasyTierConflictBanner(),
+                    Expanded(
+                      child: DisabledMask(
+                        status: !accessControl.enable,
+                        child: _buildContent(
+                          packages: viewPackages,
+                          indices: indices,
+                          isSearching: query.isNotEmpty,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
       ),
@@ -462,15 +520,6 @@ class _AccessViewState extends ConsumerState<AccessView>
 
 AccessControlProps _withoutLists(AccessControlProps state) =>
     state.copyWith(acceptList: const [], rejectList: const []);
-
-final _packageNamePattern = RegExp(r'^[a-zA-Z]\w*(\.[a-zA-Z]\w*)+$');
-
-List<String> _parsePackageNames(String text) => text
-    .split('\n')
-    .map((line) => line.trim())
-    .where(_packageNamePattern.hasMatch)
-    .toSet()
-    .toList();
 
 class _PackageList extends ConsumerStatefulWidget {
   const _PackageList({
@@ -544,29 +593,35 @@ class _PackageListState extends ConsumerState<_PackageList>
 class _AccessStatus extends ConsumerWidget {
   const _AccessStatus({
     required this.accessControl,
+    required this.visiblePackageNames,
     required this.installedPackageNames,
     required this.onAuthorize,
     required this.onEnable,
   });
 
   final AccessControlProps accessControl;
+  final Set<String> visiblePackageNames;
   final Set<String> installedPackageNames;
   final VoidCallback? onAuthorize;
   final VoidCallback onEnable;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final selectedCount = ref.watch(
-      accessControlStateProvider.select(
-        (state) =>
-            state.currentList.where(installedPackageNames.contains).length,
-      ),
+    final currentList = ref.watch(
+      accessControlStateProvider.select((state) => state.currentList),
     );
+    final selectedSet = currentList.toSet();
+    final selectedCount = system.isOhos
+        ? selectedSet.length
+        : selectedSet.where(installedPackageNames.contains).length;
+    final hiddenCount = system.isOhos
+        ? selectedSet.where((name) => !visiblePackageNames.contains(name)).length
+        : 0;
     final appLocalizations = context.appLocalizations;
     final colorScheme = context.colorScheme;
     final enabled = accessControl.enable;
     final authorizes = enabled && onAuthorize != null;
-    final description = authorizes
+    final baseDescription = authorizes
         ? appLocalizations.installedAppsPermissionRequired
         : enabled
         ? switch (accessControl.mode) {
@@ -576,6 +631,9 @@ class _AccessStatus extends ConsumerWidget {
               appLocalizations.accessControlNotAllowDesc,
           }
         : appLocalizations.accessControlDisabledDesc;
+    final description = enabled && hiddenCount > 0
+        ? '$baseDescription\n${appLocalizations.accessControlHiddenSelectedCount(hiddenCount)}'
+        : baseDescription;
     return Padding(
       padding: EdgeInsetsDirectional.fromSTEB(
         16,

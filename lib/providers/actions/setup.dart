@@ -2,7 +2,7 @@ part of '../action.dart';
 
 @Riverpod(keepAlive: true)
 class SetupAction extends _$SetupAction
-    with _SetupTunAuthorization, _SetupRestart, _SetupTailnet {
+    with _SetupTunAuthorization, _SetupRestart, _SetupTailnet, _SetupEasyTier {
   @override
   CoreController get _core => ref.read(coreHandlerProvider);
 
@@ -17,6 +17,7 @@ class SetupAction extends _$SetupAction
   );
   @override
   final _setupScheduler = SerialTaskScheduler();
+  @override
   late final _runs = RunLedger(() => ref);
 
   void observeService() {
@@ -29,7 +30,12 @@ class SetupAction extends _$SetupAction
   var _pendingForceApply = false;
 
   @override
-  void build() {}
+  void build() {
+    ref.onDispose(disposeEasyTierQueue);
+    ref.listen(initProvider, (_, ready) {
+      if (ready) resumeEasyTierRouteRefresh();
+    });
+  }
 
   Future<bool> fullSetup() async {
     ref.read(proxiesActionProvider.notifier).cancelDelayTests();
@@ -357,10 +363,14 @@ class SetupAction extends _$SetupAction
 
   void _reportStartFailure(RunRequest? request, Object error) {
     if (request != null && _runs.isCurrent(request)) {
-      dialogs.showBanner(
-        userFacingErrorMessage(error, currentAppLocalizations),
-        level: BannerLevel.error,
-      );
+      final raw = userFacingErrorMessage(error, currentAppLocalizations);
+      final message = system.isOhos
+          ? redactEasyTierSecret(
+              raw,
+              ref.read(appSettingProvider).easyTier.networkSecret,
+            )
+          : raw;
+      dialogs.showBanner(message, level: BannerLevel.error);
     }
   }
 
@@ -581,6 +591,10 @@ class SetupAction extends _$SetupAction
   }
 
   void changeMode(Mode mode) {
+    if (_isEasyTierActive && mode != Mode.rule) {
+      dialogs.showBanner(currentAppLocalizations.easyTierRuleMode);
+      return;
+    }
     ref
         .read(patchClashConfigProvider.notifier)
         .update((state) => state.copyWith(mode: mode));
@@ -618,8 +632,11 @@ class SetupAction extends _$SetupAction
   // step failed; a profile that fails to build is still pushed to the Core
   // as the empty config so it never keeps serving the previous one.
   // authorizeCore failures still throw.
+  @override
   Future<bool> applyProfile({bool silence = false, bool force = false}) async {
-    return _settleSetup(await runSetup(force: force, silence: silence));
+    Future<bool> apply() async =>
+        _settleSetup(await runSetup(force: force, silence: silence));
+    return system.isOhos ? _easyTierProfileUpdates.run(apply) : apply();
   }
 
   @protected

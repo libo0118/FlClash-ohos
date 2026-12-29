@@ -13,6 +13,16 @@ hooks:
     native:
       build_assets: true
 
+# OHOS CI compatibility policy (keep desktop pubspec clean):
+# - `.github/workflows/ohos-concord-easytier.yml` disables `setup`/`native`
+#   build hooks with `yq` and runs `node .github/patch-prism-ui-ohos.cjs`.
+# - `plugins/dynamic_color` has no OHOS platform registration; desktop/Android
+#   remain intact while OHOS falls back cleanly in Dart.
+# - `file_picker` (^13.3.3), `mobile_scanner` (^7.4.2), and `sqlite3` (^3.7.0)
+#   stay unpinned for standard platforms; apply OHOS git overrides only inside
+#   the OHOS CI `pubspec_overrides.yaml` once verified against Flutter
+#   3.50.0+ohos-0.0.1-pre.
+
 dependencies:
   flutter:
     sdk: flutter

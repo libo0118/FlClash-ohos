@@ -22,9 +22,6 @@
         "startWindowIcon": "$media:icon",
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
-        "backgroundModes": [
-          "taskKeeping"
-        ],
         "skills": [
           {
             "entities": [
@@ -44,10 +41,7 @@
         "label": "$string:TempAbility_label",
         "startWindowIcon": "$media:icon",
         "startWindowBackground": "$color:start_window_background",
-        "exported": false,
-        "backgroundModes": [
-          "taskKeeping"
-        ]
+        "exported": false
       }
     ],
     "extensionAbilities": [

@@ -507,6 +507,10 @@ _VpnOptions _$VpnOptionsFromJson(Map<String, dynamic> json) => _VpnOptions(
       const [],
   mtu: (json['mtu'] as num?)?.toInt() ?? 0,
   congestionController: json['congestionController'] as String? ?? '',
+  easyTier: json['easyTier'] == null
+      ? const EasyTierProps()
+      : EasyTierProps.fromJson(json['easyTier'] as Map<String, dynamic>),
+  easyTierRouteConfigTag: json['easyTierRouteConfigTag'] as String? ?? '',
 );
 
 Map<String, dynamic> _$VpnOptionsToJson(_VpnOptions instance) =>
@@ -524,6 +528,8 @@ Map<String, dynamic> _$VpnOptionsToJson(_VpnOptions instance) =>
       'routes': instance.routeAddress,
       'mtu': instance.mtu,
       'congestionController': instance.congestionController,
+      'easyTier': instance.easyTier,
+      'easyTierRouteConfigTag': instance.easyTierRouteConfigTag,
     };
 
 _Delay _$DelayFromJson(Map<String, dynamic> json) => _Delay(

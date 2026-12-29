@@ -1,10 +1,13 @@
-export const invokeMethod: (onResult: (data: string) => void, parasChar: string) => void;
-export const startTUN: (protect: (fd: number) => Promise<void>, resolverProcess: (protocol: number, source: string, target: string, uid: number) => string, fd: number, stackChar: string, addressChar: string, dnsChar: string, options: string) => boolean;
-export const quickSetup: (onResult: (data: string) => void, initParamsChar: string, setupParamsChar: string) => void;
-export const setEventListener: (listener?: (data: string) => void) => void;
-export const getTotalTraffic: (onlyStatisticsProxy: boolean) => string;
-export const getTraffic: (onlyStatisticsProxy: boolean) => string;
-export const stopTun: () => void;
-export const suspend: (suspended: boolean) => void;
-export const forceGC: () => void;
-export const updateDns: (s: string) => void;
+export const startCore: () => boolean;
+export const startListen: (socketPath: string, token: string) => number;
+export const stopListen: () => void;
+export const setPlatformHost: (
+  protectOrProcessProtected?: boolean | ((fd: number) => Promise<boolean> | boolean) | null,
+) => boolean;
+export const adoptTunFd: (fd: number) => number;
+export const openLocalSession: (
+  onFrame: (data: ArrayBuffer) => void,
+  onClosed?: () => void,
+) => number;
+export const sendLocalFrame: (session: number, data: ArrayBuffer | Uint8Array) => boolean;
+export const closeLocalSession: (session: number) => void;

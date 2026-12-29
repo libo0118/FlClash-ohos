@@ -64,8 +64,23 @@ class _RustWifiSsidHost implements WifiSsidHost {
   }
 }
 
-/// Android answers from the app's `WifiSsidPlugin`, the desktop from
-/// `native`'s `wifi` module.
+class _OhosWifiSsidHost implements WifiSsidHost {
+  const _OhosWifiSsidHost();
+
+  @override
+  Future<String?> getSsid() async => null;
+
+  @override
+  Future<rust.WifiSsidPermission> checkPermission() async =>
+      rust.WifiSsidPermission.denied;
+
+  @override
+  Future<rust.WifiSsidPermission> requestPermission() async =>
+      rust.WifiSsidPermission.denied;
+}
+
+/// Android answers from the app's `WifiSsidPlugin`, OHOS stays isolated from
+/// desktop `native` FFI, and the desktop uses `native`'s `wifi` module.
 class WifiSsidManager {
   WifiSsidManager._();
 
@@ -73,6 +88,8 @@ class WifiSsidManager {
 
   WifiSsidHost _host = system.isAndroid
       ? const AndroidWifiSsidHost()
+      : system.isOhos
+      ? const _OhosWifiSsidHost()
       : const _RustWifiSsidHost();
 
   @visibleForTesting

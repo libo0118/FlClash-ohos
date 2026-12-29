@@ -118,6 +118,14 @@ class ExcludeSSIDs extends _$ExcludeSSIDs with AutoDisposeNotifierMixin {
   }
 }
 
+@riverpod
+class DefinedPackages extends _$DefinedPackages with AutoDisposeNotifierMixin {
+  @override
+  Map<String, String> build() {
+    return {};
+  }
+}
+
 @Riverpod(name: 'configProvider')
 Config _config(Ref ref) {
   final appSettingProps = ref.watch(appSettingProvider);
@@ -132,6 +140,7 @@ Config _config(Ref ref) {
   final patchClashConfig = ref.watch(patchClashConfigProvider);
   final excludeSSIDs = ref.watch(excludeSSIDsProvider);
   final tailscale = ref.watch(tailscaleSettingProvider);
+  final definedPackages = ref.watch(definedPackagesProvider);
   return Config(
     appSettingProps: appSettingProps,
     windowProps: windowProps,
@@ -145,6 +154,7 @@ Config _config(Ref ref) {
     patchClashConfig: patchClashConfig,
     excludeSSIDs: excludeSSIDs,
     tailscale: tailscale,
+    definedPackages: definedPackages,
   );
 }
 
@@ -163,6 +173,7 @@ void writeConfig(Ref ref, Config config) {
       .ensureControllerSecret();
   ref.read(excludeSSIDsProvider.notifier).value = config.excludeSSIDs;
   ref.read(tailscaleSettingProvider.notifier).value = config.tailscale;
+  ref.read(definedPackagesProvider.notifier).value = config.definedPackages;
 }
 
 List<Override> buildConfigOverrides(Config config) {
@@ -185,5 +196,8 @@ List<Override> buildConfigOverrides(Config config) {
     ),
     excludeSSIDsProvider.overrideWithBuild((_, _) => config.excludeSSIDs),
     tailscaleSettingProvider.overrideWithBuild((_, _) => config.tailscale),
+    definedPackagesProvider.overrideWithBuild(
+      (_, _) => config.definedPackages,
+    ),
   ];
 }

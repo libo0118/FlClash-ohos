@@ -9,7 +9,8 @@ extension DashboardWidgetView on DashboardWidget {
     DashboardWidget.currentOutbound => const StatusCard(),
     DashboardWidget.networkSpeed => const NetworkSpeedCard(),
     DashboardWidget.outboundMode => const OutboundModeCard(),
-    DashboardWidget.vpnButton => const VpnCard(),
+    DashboardWidget.vpnButton =>
+      system.isOhos ? const OhosVpnCard() : const VpnCard(),
     DashboardWidget.networkTakeover => const NetworkTakeoverCard(),
     DashboardWidget.serviceStatus => const ServiceStatusCard(),
     DashboardWidget.profiles => const ProfilesCard(),
@@ -18,6 +19,7 @@ extension DashboardWidgetView on DashboardWidget {
     DashboardWidget.intranetIp => const IntranetIpCard(),
     DashboardWidget.memoryInfo => const MemoryInfo(),
     DashboardWidget.usageToday => const UsageTodayCard(),
+    DashboardWidget.easyTier => const EasyTierDashboardTile(),
   };
 
   Glyph get glyph => switch (this) {
@@ -33,6 +35,7 @@ extension DashboardWidgetView on DashboardWidget {
     DashboardWidget.intranetIp => AppGlyphs.devices,
     DashboardWidget.memoryInfo => AppGlyphs.memory,
     DashboardWidget.usageToday => AppGlyphs.dataUsage,
+    DashboardWidget.easyTier => AppGlyphs.devices,
   };
 
   String label(BuildContext context) {
@@ -50,6 +53,7 @@ extension DashboardWidgetView on DashboardWidget {
       DashboardWidget.intranetIp => appLocalizations.intranetIP,
       DashboardWidget.memoryInfo => appLocalizations.memoryInfo,
       DashboardWidget.usageToday => appLocalizations.trafficUsage,
+      DashboardWidget.easyTier => 'EasyTier',
     };
   }
 

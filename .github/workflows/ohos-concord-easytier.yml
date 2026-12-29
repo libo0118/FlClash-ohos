@@ -1,0 +1,415 @@
+name: FlClash Concord + EasyTier (OHOS)
+
+on:
+  push:
+    branches:
+      - feature/concord-easytier-v0.9.7-ohos
+    tags:
+      - 'v0.9.7+ohos*'
+  workflow_dispatch:
+    inputs:
+      skip_tests:
+        description: 'Skip Dart analyze/test during fast smoke build'
+        type: boolean
+        default: false
+      easytier_worker_threads:
+        description: 'Cap EasyTier Tokio worker threads for low idle power'
+        type: string
+        default: '2'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ohos-concord-easytier-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EASYTIER_REF: 0d670abd638bda608e1471ddd11448ee4751a033
+  EASYTIER_WORKER_THREADS: ${{ inputs.easytier_worker_threads || '2' }}
+  RUST_VERSION: '1.100.0'
+  OHOS_SDK_VERSION: '26.0.0.821'
+  FLUTTER_TAG: '3.50.0+ohos-0.0.1-pre'
+  FLUTTER_REF: '6a06546f5753d1f8f8e30b7d59e3a8a376b5e0a9'
+  CA_BUNDLE: cacert-2026-09-25.pem
+  CA_BUNDLE_SHA256: a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  easytier-har:
+    name: Build EasyTier OHOS HAR
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout EasyTier fork
+        uses: actions/checkout@v5
+        with:
+          repository: libo0118/EasyTier
+          ref: ${{ env.EASYTIER_REF }}
+          fetch-depth: 1
+
+      - name: Check EasyTier HAR cache
+        id: har-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            easytier-contrib/easytier-ohrs/easytier-ohrs.har
+            easytier-contrib/easytier-ohrs/easytier-commit.txt
+          key: easytier-har-${{ env.EASYTIER_REF }}-w${{ env.EASYTIER_WORKER_THREADS }}-sdk-${{ env.OHOS_SDK_VERSION }}
+
+      - name: Cap EasyTier Tokio worker threads for HarmonyOS power saving
+        if: steps.har-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, re
+          workers = int(os.environ['EASYTIER_WORKER_THREADS'])
+          assert 1 <= workers <= 8, f"unexpected worker count: {workers}"
+          lib_rs = pathlib.Path('easytier-contrib/easytier-ohrs/crates/easytier-ohos-core/src/lib.rs')
+          text = lib_rs.read_text(encoding='utf-8')
+          if '.worker_threads(' in text:
+              print('worker_threads already configured in easytier-ohos-core/src/lib.rs')
+          else:
+              patched, count = re.subn(
+                  r'(Builder::new_multi_thread\(\))',
+                  rf'\1\n        .worker_threads({workers})\n        .thread_name("et-worker")',
+                  text,
+                  count=1,
+              )
+              assert count == 1, 'failed to patch EasyTier Tokio Builder'
+              lib_rs.write_text(patched, encoding='utf-8')
+              print(f'Patched easytier-ohos-core Tokio runtime to worker_threads({workers})')
+          PY
+
+      - uses: ./.github/actions/prepare-build
+        if: steps.har-cache.outputs.cache-hit != 'true'
+        with:
+          target: aarch64-unknown-linux-ohos
+          gui: 'false'
+          pnpm: 'false'
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.har-cache.outputs.cache-hit != 'true'
+        with:
+          shared-key: easytier-ohos-w${{ env.EASYTIER_WORKER_THREADS }}
+
+      - uses: ErBWs/setup-ohos@v2.0.0
+        if: steps.har-cache.outputs.cache-hit != 'true'
+        with:
+          version: ${{ env.OHOS_SDK_VERSION }}
+          cache: true
+
+      - name: Prepare OHOS NDK clang wrapper
+        if: steps.har-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -qqy pkg-config curl libgl1-mesa-dev expect llvm clang lldb lld
+          sudo mkdir -p "$OHOS_NDK_HOME/native/llvm"
+          sudo tee "$OHOS_NDK_HOME/native/llvm/aarch64-unknown-linux-ohos-clang.sh" >/dev/null <<'EOF'
+          #!/bin/sh
+          exec "$OHOS_NDK_HOME/native/llvm/bin/clang" \
+            -target aarch64-linux-ohos \
+            --sysroot="$OHOS_NDK_HOME/native/sysroot" \
+            -D__MUSL__ "$@"
+          EOF
+          sudo chmod +x "$OHOS_NDK_HOME/native/llvm/aarch64-unknown-linux-ohos-clang.sh"
+
+      - name: Test EasyTier OHOS bridge on host
+        if: steps.har-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo test --locked --manifest-path easytier-contrib/easytier-ohrs/Cargo.toml \
+            -p easytier-ohos-core -p easytier-ohos-features --lib -- --test-threads=1
+
+      - uses: taiki-e/install-action@v2
+        if: steps.har-cache.outputs.cache-hit != 'true'
+        with:
+          tool: ohrs
+
+      - name: Build EasyTier embedded HAR
+        if: steps.har-cache.outputs.cache-hit != 'true'
+        working-directory: easytier-contrib/easytier-ohrs
+        run: |
+          set -euo pipefail
+          source env.sh
+          ohrs build --release --arch aarch
+          ohrs artifact
+          mv package.har easytier-ohrs.har
+          test -s easytier-ohrs.har
+          printf '%s (workers=%s)\n' "$EASYTIER_REF" "$EASYTIER_WORKER_THREADS" > easytier-commit.txt
+
+      - name: Upload EasyTier embedded HAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: easytier-embedded-har
+          path: |
+            easytier-contrib/easytier-ohrs/easytier-ohrs.har
+            easytier-contrib/easytier-ohrs/easytier-commit.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  concord-ohos:
+    name: Build Concord OHOS libconcord.so
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Rewrite GitHub SSH submodule URLs to HTTPS
+        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Fetch CA certificates for Concord
+        run: |
+          set -euo pipefail
+          bundle=concord/assets/ca-certificates.crt
+          curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$CA_BUNDLE"
+          echo "$CA_BUNDLE_SHA256  $bundle" | sha256sum -c -
+
+      - name: Install Rust toolchain with OHOS target
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal \
+            --target aarch64-unknown-linux-ohos --component clippy --component rustfmt
+          rustup default "$RUST_VERSION"
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: concord
+          shared-key: concord-ohos-${{ env.RUST_VERSION }}
+          cache-on-failure: true
+
+      - uses: ErBWs/setup-ohos@v2.0.0
+        with:
+          version: ${{ env.OHOS_SDK_VERSION }}
+          cache: true
+
+      - name: Install native build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -qqy pkg-config libclang-dev llvm-dev llvm lld clang
+
+      - name: Apply Concord OHOS patch
+        run: |
+          set -euo pipefail
+          patch_file="$PWD/.github/concord-ohos.patch"
+          test -f "$patch_file"
+          if git -C concord apply --reverse --check "$patch_file" 2>/dev/null; then
+            echo "concord-ohos.patch already applied"
+          else
+            git -C concord apply --check "$patch_file"
+            git -C concord apply "$patch_file"
+          fi
+
+      - name: Cross-compile libconcord.so and verify symbols/epoll_wait
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: |
+          set -euo pipefail
+          bash tool/ohos/build_concord.sh
+          so="ohos/core/libs/arm64-v8a/libconcord.so"
+          if [ ! -s "$so" ]; then
+            so="$(find concord/target/aarch64-unknown-linux-ohos/release -maxdepth 1 -name 'libconcord*.so' | head -n 1)"
+          fi
+          test -n "$so" && test -s "$so"
+          echo "Verified Concord shared library: $so"
+          ls -lh "$so"
+          NM_BIN="$(command -v llvm-nm || find "$OHOS_NDK_HOME/native/llvm/bin" -name llvm-nm | head -n 1)"
+          "$NM_BIN" -D --defined-only "$so" | grep -E 'concord_' | head -n 40
+          mkdir -p dist-concord
+          cp "$so" dist-concord/libconcord.so
+          sha256sum dist-concord/libconcord.so > dist-concord/libconcord.sha256
+
+      - name: Upload libconcord.so
+        uses: actions/upload-artifact@v4
+        with:
+          name: concord-ohos-so
+          path: dist-concord/
+          if-no-files-found: error
+          retention-days: 14
+
+  ohos-smoke-and-hap:
+    name: Flutter 3.50 OHOS Smoke Check & Unsigned HAP
+    needs: [easytier-har, concord-ohos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Rewrite GitHub SSH submodule URLs to HTTPS
+        run: git config --global url."https://github.com/".insteadOf "git@github.com:"
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Fetch CA certificates for Concord assets
+        run: |
+          set -euo pipefail
+          bundle=concord/assets/ca-certificates.crt
+          curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$CA_BUNDLE"
+          echo "$CA_BUNDLE_SHA256  $bundle" | sha256sum -c -
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: easytier-embedded-har
+          path: ohos/entry/libs
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: concord-ohos-so
+          path: ohos/core/libs/arm64-v8a
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run HarmonyOS ArkTS/CJS contract tests
+        run: |
+          set -euo pipefail
+          node ohos/tests/startup_diagnostics.test.cjs
+          node ohos/tests/vpn_card.test.cjs
+          node ohos/tests/concord_ohos.test.cjs
+
+      - uses: ErBWs/setup-ohos@v2.0.0
+        with:
+          version: ${{ env.OHOS_SDK_VERSION }}
+          cache: true
+
+      - name: Setup Flutter for OpenHarmony (3.50.0+ohos-0.0.1-pre)
+        run: |
+          set -euo pipefail
+          git clone -b "$FLUTTER_TAG" --depth 1 \
+            https://gitcode.com/CPF-Flutter/flutter_flutter.git \
+            "$RUNNER_TOOL_CACHE/flutter-ohos"
+          head_sha="$(git -C "$RUNNER_TOOL_CACHE/flutter-ohos" rev-parse HEAD)"
+          echo "flutter_flutter HEAD=$head_sha (expected=$FLUTTER_REF)"
+          test "$head_sha" = "$FLUTTER_REF"
+          git -C "$RUNNER_TOOL_CACHE/flutter-ohos" tag -f 3.50.0
+          echo "$RUNNER_TOOL_CACHE/flutter-ohos/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TOOL_CACHE/flutter-ohos/bin/cache/dart-sdk/bin" >> "$GITHUB_PATH"
+          echo "PUB_CACHE=$HOME/.pub-cache" >> "$GITHUB_ENV"
+          echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: ${{ runner.os }}-ohos-pub-${{ env.FLUTTER_REF }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-ohos-pub-${{ env.FLUTTER_REF }}-
+
+      - name: Configure and verify Flutter HarmonyOS SDK
+        run: |
+          set -euo pipefail
+          flutter --version
+          dart --version
+          flutter config --ohos-sdk "$HOS_SDK_HOME"
+          dart --packages="$RUNNER_TOOL_CACHE/flutter-ohos/packages/flutter_tools/.dart_tool/package_config.json" \
+            .github/verify-ohos-sdk.dart "$HOS_SDK_HOME" "$OHOS_NDK_HOME"
+
+      - name: Patch prism_ui for TargetPlatform.ohos
+        run: |
+          set -euo pipefail
+          node .github/patch-prism-ui-ohos.cjs
+          node .github/patch-prism-ui-ohos.cjs --check
+
+      - name: Disable desktop setup/native build hooks for OHOS CI
+        run: |
+          set -euo pipefail
+          yq -i '.hooks.user_defines.setup.build_assets = false' pubspec.yaml
+          yq -i '.hooks.user_defines.native.build_assets = false' pubspec.yaml
+
+      - name: Resolve Flutter dependencies (upstream pubspec before OHOS overrides)
+        run: flutter pub get
+
+      - name: Generate l10n, analyze, and run host unit tests
+        run: |
+          set -euo pipefail
+          flutter gen-l10n
+          if [ "${{ inputs.skip_tests }}" != "true" ]; then
+            flutter analyze --no-fatal-infos
+            flutter test test/lint test/common test/models test/views/access_test.dart --reporter expanded
+          fi
+
+      - name: Configure OHOS plugin overrides and sqlite3 hook
+        run: |
+          set -euo pipefail
+          cat > pubspec_overrides.yaml <<'EOF'
+          dependency_overrides:
+            sqlite3:
+              git:
+                url: https://github.com/tljk/sqlite3.dart
+                path: sqlite3
+                ref: main
+            package_info_plus:
+              git:
+                url: https://github.com/tljk/plus_plugins.git
+                path: packages/package_info_plus/package_info_plus
+                ref: main
+            path_provider:
+              git:
+                url: "https://gitcode.com/openharmony-tpc/flutter_packages.git"
+                path: "packages/path_provider/path_provider"
+                ref: br_path_provider-v2.1.5_ohos
+            url_launcher:
+              git:
+                url: "https://gitcode.com/openharmony-tpc/flutter_packages.git"
+                path: "packages/url_launcher/url_launcher"
+                ref: br_url_launcher-v6.3.2_ohos
+            shared_preferences:
+              git:
+                url: "https://gitcode.com/openharmony-tpc/flutter_packages.git"
+                path: "packages/shared_preferences/shared_preferences"
+                ref: br_shared_preferences-v2.5.3_ohos
+            image_picker:
+              git:
+                url: "https://gitcode.com/openharmony-tpc/flutter_packages.git"
+                path: "packages/image_picker/image_picker"
+                ref: br_image_picker-v1.2.1_ohos
+            file_picker:
+              git:
+                url: https://github.com/tljk/flutter_file_picker.git
+                ref: v12.0.0-fix-ohos
+            mobile_scanner:
+              git:
+                url: https://github.com/tljk/mobile_scanner.git
+                ref: v7.4.0-fix-ohos
+          EOF
+          yq -i '.hooks.user_defines.sqlite3.source = "sqlite3"' pubspec.yaml
+          yq -i '.hooks.user_defines.sqlite3.url_pattern = "https://github.com/tljk/sqlite3.dart/releases/download/$RELEASE_TAG/$FILENAME"' pubspec.yaml
+          flutter pub get
+
+      - name: Build unsigned HarmonyOS HAP
+        env:
+          FLCLASH_OHOS_BUILD: '1'
+        run: |
+          set -euo pipefail
+          test -s ohos/core/libs/arm64-v8a/libconcord.so
+          test -s ohos/entry/libs/easytier-ohrs.har
+          dart setup.dart ohos --env stable --targets hap -v
+          test -n "$(find dist -type f -name '*.hap' -print -quit)"
+          {
+            printf 'FlClash: %s\n' "$GITHUB_SHA"
+            printf 'Concord: %s\n' "$(git -C concord rev-parse HEAD)"
+            printf 'EasyTier: %s (workers=%s)\n' "$EASYTIER_REF" "$EASYTIER_WORKER_THREADS"
+            printf 'Flutter: %s (%s)\n' "$FLUTTER_TAG" "$FLUTTER_REF"
+            printf 'OHOS_SDK: %s\n' "$OHOS_SDK_VERSION"
+            printf 'Signing: unsigned\n'
+          } > dist/build-source.txt
+          (cd dist && sha256sum *.hap build-source.txt > sha256sums.txt)
+          ls -lh dist/
+          cat dist/build-source.txt
+
+      - name: Upload unsigned HAP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlClash-Concord-EasyTier-OHOS-unsigned
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

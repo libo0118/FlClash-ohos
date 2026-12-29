@@ -28,7 +28,7 @@ double appIconMarginOf(double size, [double? body]) =>
 
 double get hostAppIconBody => system.isMacOS
     ? appIconBodies.macOS
-    : system.isAndroid
+    : (system.isAndroid || system.isOhos)
     ? appIconBodies.android
     : system.isWindows
     ? appIconBodies.windows
@@ -133,7 +133,13 @@ class DesktopAppIconSource extends AppIconSource {
     String path,
     int size,
     String cacheDir,
-  ) => appIconFile(processPath: path, size: size, cacheDir: cacheDir);
+  ) async {
+    // Guard HarmonyOS from touching desktop `native` FFI.
+    if (system.isOhos) {
+      return null;
+    }
+    return appIconFile(processPath: path, size: size, cacheDir: cacheDir);
+  }
 
   @override
   Future<String?> loadIconFile(String id) async =>
