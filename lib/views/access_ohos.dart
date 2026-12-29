@@ -1,7 +1,6 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/models/models.dart';
-import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -47,7 +46,9 @@ List<Package> definedPackagesToList(Map<String, String> definedPackages) {
 }
 
 Future<bool> pickOhosPackagesFromSystem(WidgetRef ref) async {
-  final picked = await app?.pickPackagesByAntifraudPicker() ?? const [];
+  final picked = await ref
+      .read(systemActionProvider.notifier)
+      .pickPackagesByAntifraudPicker();
   if (picked.isEmpty) {
     return false;
   }

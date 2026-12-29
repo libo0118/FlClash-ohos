@@ -355,6 +355,9 @@ jobs:
       - name: Resolve Flutter dependencies (upstream pubspec before OHOS overrides)
         run: flutter pub get
 
+      - name: Patch pub-cache material_ui & cupertino_ui for TargetPlatform.ohos
+        run: node .github/patch-pub-ui-ohos.cjs
+
       - name: Generate l10n, analyze, and run host unit tests
         run: |
           set -euo pipefail
@@ -411,6 +414,9 @@ jobs:
           yq -i '.hooks.user_defines.sqlite3.source = "sqlite3"' pubspec.yaml
           yq -i '.hooks.user_defines.sqlite3.url_pattern = "https://github.com/tljk/sqlite3.dart/releases/download/$RELEASE_TAG/$FILENAME"' pubspec.yaml
           flutter pub get
+
+      - name: Re-apply pub-cache material_ui & cupertino_ui patch for TargetPlatform.ohos
+        run: node .github/patch-pub-ui-ohos.cjs
 
       - name: Build unsigned HarmonyOS HAP
         env:

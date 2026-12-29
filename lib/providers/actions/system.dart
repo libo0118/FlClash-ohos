@@ -17,6 +17,10 @@ class SystemAction extends _$SystemAction {
     return ref.read(packagesProvider);
   }
 
+  Future<List<Package>> pickPackagesByAntifraudPicker() async {
+    return await app?.pickPackagesByAntifraudPicker() ?? [];
+  }
+
   Future<List<String>> getChinaPackageNames() async {
     return await app?.getChinaPackageNames() ?? [];
   }
