@@ -27,7 +27,6 @@ concurrency:
 
 env:
   EASYTIER_REF: 0d670abd638bda608e1471ddd11448ee4751a033
-  EASYTIER_WORKER_THREADS: ${{ inputs.easytier_worker_threads || '2' }}
   RUST_VERSION: '1.100.0'
   OHOS_SDK_VERSION: '26.0.0.821'
   FLUTTER_TAG: '3.50.0+ohos-0.0.1-pre'
@@ -44,6 +43,8 @@ jobs:
     name: Build EasyTier OHOS HAR
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      EASYTIER_WORKER_THREADS: ${{ inputs.easytier_worker_threads || '2' }}
     steps:
       - name: Checkout EasyTier fork
         uses: actions/checkout@v5
@@ -241,6 +242,9 @@ jobs:
     needs: [easytier-har, concord-ohos]
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      EASYTIER_WORKER_THREADS: ${{ inputs.easytier_worker_threads || '2' }}
+      SKIP_TESTS: ${{ inputs.skip_tests || false }}
     steps:
       - name: Rewrite GitHub SSH submodule URLs to HTTPS
         run: git config --global url."https://github.com/".insteadOf "git@github.com:"
@@ -332,7 +336,7 @@ jobs:
         run: |
           set -euo pipefail
           flutter gen-l10n
-          if [ "${{ inputs.skip_tests }}" != "true" ]; then
+          if [ "$SKIP_TESTS" != "true" ]; then
             flutter analyze --no-fatal-infos
             flutter test test/lint test/common test/models test/views/access_test.dart --reporter expanded
           fi
