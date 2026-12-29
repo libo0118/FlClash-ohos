@@ -407,6 +407,61 @@ class _AccessViewState extends ConsumerState<AccessView>
     _pinList();
   }
 
+  Widget _buildScaffoldBody({
+    required BuildContext context,
+    required AccessControlProps accessControl,
+    required List<Package> packages,
+    required List<Package> viewPackages,
+    required Map<String, int> indices,
+    required Set<String> viewPackageNames,
+    required bool isSearching,
+    required bool needsInstalledAppsPermission,
+    required bool showEasyTierWarning,
+  }) {
+    if (needsInstalledAppsPermission) {
+      return _buildInstalledAppsPermissionStatus();
+    }
+    return FloatingFootBar(
+      bar: _AccessStatus(
+        accessControl: accessControl,
+        visiblePackageNames: viewPackageNames,
+        installedPackageNames: {
+          for (final package in packages) package.packageName,
+        },
+        onAuthorize: _installedAppsPermissionGranted
+            ? null
+            : _handleGrantInstalledAppsPermission,
+        onEnable: () => _update((state) => state.copyWith(enable: true)),
+      ),
+      body: Column(
+        children: [
+          if (system.isOhos)
+            OhosAccessControlBar(
+              accessControl: accessControl,
+              topPadding: context.contentTopPadding,
+              onToggleEnable: (enable) =>
+                  _update((state) => state.copyWith(enable: enable)),
+              onModeChanged: (mode) =>
+                  _update((state) => state.copyWith(mode: mode)),
+              onPickFromSystem: _handlePickFromSystem,
+              onManualEdit: _handleManualEditPackages,
+            ),
+          if (showEasyTierWarning) const EasyTierConflictBanner(topPadding: 0),
+          Expanded(
+            child: DisabledMask(
+              status: !accessControl.enable,
+              child: _buildContent(
+                packages: viewPackages,
+                indices: indices,
+                isSearching: isSearching,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isLoading = ref.watch(loadingProvider(LoadingTag.access));
@@ -485,49 +540,17 @@ class _AccessViewState extends ConsumerState<AccessView>
             : null,
         iconActions: [?selectAllAction],
         menuItems: _buildMenuItems(context, accessControl),
-        body: needsInstalledAppsPermission
-            ? _buildInstalledAppsPermissionStatus()
-            : FloatingFootBar(
-                bar: _AccessStatus(
-                  accessControl: accessControl,
-                  visiblePackageNames: viewPackageNames,
-                  installedPackageNames: {
-                    for (final package in packages) package.packageName,
-                  },
-                  onAuthorize: _installedAppsPermissionGranted
-                      ? null
-                      : _handleGrantInstalledAppsPermission,
-                  onEnable: () =>
-                      _update((state) => state.copyWith(enable: true)),
-                ),
-                body: Column(
-                  children: [
-                    if (system.isOhos)
-                      OhosAccessControlBar(
-                        accessControl: accessControl,
-                        topPadding: context.contentTopPadding,
-                        onToggleEnable: (enable) =>
-                            _update((state) => state.copyWith(enable: enable)),
-                        onModeChanged: (mode) =>
-                            _update((state) => state.copyWith(mode: mode)),
-                        onPickFromSystem: _handlePickFromSystem,
-                        onManualEdit: _handleManualEditPackages,
-                      ),
-                    if (showEasyTierWarning)
-                      const EasyTierConflictBanner(topPadding: 0),
-                    Expanded(
-                      child: DisabledMask(
-                        status: !accessControl.enable,
-                        child: _buildContent(
-                          packages: viewPackages,
-                          indices: indices,
-                          isSearching: query.isNotEmpty,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+        body: _buildScaffoldBody(
+          context: context,
+          accessControl: accessControl,
+          packages: packages,
+          viewPackages: viewPackages,
+          indices: indices,
+          viewPackageNames: viewPackageNames,
+          isSearching: query.isNotEmpty,
+          needsInstalledAppsPermission: needsInstalledAppsPermission,
+          showEasyTierWarning: showEasyTierWarning,
+        ),
       ),
     );
   }
