@@ -77,18 +77,20 @@ diff --git a/crates/group/src/urltest.rs b/crates/group/src/urltest.rs
 index 0000000..1111111 100644
 --- a/crates/group/src/urltest.rs
 +++ b/crates/group/src/urltest.rs
-@@ -137,8 +137,15 @@ impl Outbounds {
+@@ -137,8 +137,17 @@ impl Outbounds {
                  ProbeResult::Completed { delay, matched },
                  Outcome::Millis(delay),
              ),
 -            Ok(Err(_)) if Instant::now() < deadline => (ProbeResult::Failed, Outcome::Failed),
 -            Ok(Err(_)) | Err(_) => (ProbeResult::Failed, Outcome::TimedOut),
 +            Ok(Err(err)) if Instant::now() < deadline => {
-+                tracing::warn!("[Delay] {} -> {url} failed: {err}", node.name());
++                let target_url: &str = url;
++                tracing::warn!("[Delay] {} -> {target_url} failed: {err}", node.name());
 +                (ProbeResult::Failed, Outcome::Failed)
 +            }
 +            Ok(Err(err)) => {
-+                tracing::warn!("[Delay] {} -> {url} timed out: {err}", node.name());
++                let target_url: &str = url;
++                tracing::warn!("[Delay] {} -> {target_url} timed out: {err}", node.name());
 +                (ProbeResult::Failed, Outcome::TimedOut)
 +            }
 +            Err(_) => (ProbeResult::Failed, Outcome::TimedOut),
