@@ -377,6 +377,11 @@ jobs:
                 url: https://github.com/tljk/sqlite3.dart
                 path: sqlite3
                 ref: main
+            code_assets:
+              git:
+                url: https://gitcode.com/zhong_ning/fluttertpc_dart_native_zn_whl_1009.git
+                path: pkgs/code_assets
+                ref: flutter_3.50.0_deps
             package_info_plus:
               git:
                 url: https://github.com/tljk/plus_plugins.git
