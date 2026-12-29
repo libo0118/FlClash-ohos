@@ -5,6 +5,7 @@ import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,7 +18,7 @@ class EasyTierPage extends StatelessWidget {
     body: Builder(
       builder: (context) => ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
-          top: context.sectionsTopPadding,
+          top: context.contentTopPadding,
           bottom: 16 + context.bottomInset,
         ),
         children: const [EasyTierSettings()],

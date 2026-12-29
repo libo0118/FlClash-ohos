@@ -165,7 +165,24 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Record Concord submodule revision
+        id: concord-rev
+        run: |
+          set -euo pipefail
+          echo "sha=$(git -C concord rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Check Concord OHOS shared library cache
+        id: concord-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ohos/core/libs/arm64-v8a/libconcord.so
+            dist-concord/libconcord.so
+            dist-concord/libconcord.sha256
+          key: concord-ohos-so-${{ steps.concord-rev.outputs.sha }}-${{ hashFiles('.github/concord-ohos.patch', 'tool/ohos/build_concord.sh') }}-rust-${{ env.RUST_VERSION }}-sdk-${{ env.OHOS_SDK_VERSION }}-ca-${{ env.CA_BUNDLE_SHA256 }}
+
       - name: Fetch CA certificates for Concord
+        if: steps.concord-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           bundle=concord/assets/ca-certificates.crt
@@ -173,6 +190,7 @@ jobs:
           echo "$CA_BUNDLE_SHA256  $bundle" | sha256sum -c -
 
       - name: Install Rust toolchain with OHOS target
+        if: steps.concord-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           rustup toolchain install "$RUST_VERSION" --profile minimal \
@@ -182,23 +200,27 @@ jobs:
           cargo --version
 
       - uses: Swatinem/rust-cache@v2
+        if: steps.concord-cache.outputs.cache-hit != 'true'
         with:
           workspaces: concord
           shared-key: concord-ohos-${{ env.RUST_VERSION }}
           cache-on-failure: true
 
       - uses: ErBWs/setup-ohos@v2.0.0
+        if: steps.concord-cache.outputs.cache-hit != 'true'
         with:
           version: ${{ env.OHOS_SDK_VERSION }}
           cache: true
 
       - name: Install native build dependencies
+        if: steps.concord-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -qqy pkg-config libclang-dev llvm-dev llvm lld clang
 
       - name: Apply Concord OHOS patch
+        if: steps.concord-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           patch_file="$PWD/.github/concord-ohos.patch"
@@ -211,6 +233,7 @@ jobs:
           fi
 
       - name: Cross-compile libconcord.so and verify symbols/epoll_wait
+        if: steps.concord-cache.outputs.cache-hit != 'true'
         env:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
         run: |

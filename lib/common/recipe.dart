@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:collection/collection.dart';
-import 'package:fl_clash/common/easytier.dart';
+import 'package:fl_clash/common/easytier.dart' as easytier;
 import 'package:fl_clash/common/mitm_module_file.dart';
 import 'package:fl_clash/common/mitm_network.dart';
 import 'package:fl_clash/common/path.dart';
@@ -225,7 +225,7 @@ final class PatchInputs {
     this.easyTier = const EasyTierProps(),
     this.easyTierLearnedCidrs = const [],
     this.easyTierBlockedCidrs = const [],
-    this.easyTierProxyName = easyTierProxyName,
+    this.easyTierProxyName = easytier.easyTierProxyName,
   });
 
   final PatchClashConfig patchConfig;
@@ -539,7 +539,7 @@ Iterable<PatchEntry> _easyTierEntries(PatchInputs data) {
   if (!easyTier.enable) {
     return const [];
   }
-  if (!isEasyTierConfigValid(easyTier)) {
+  if (!easytier.isEasyTierConfigValid(easyTier)) {
     throw const FormatException('Invalid EasyTier configuration');
   }
   final config = data.patchConfig;
@@ -550,14 +550,14 @@ Iterable<PatchEntry> _easyTierEntries(PatchInputs data) {
     config.redirPort,
     config.tproxyPort,
   ]) {
-    if (port == easyTierSocksPort) {
+    if (port == easytier.easyTierSocksPort) {
       throw const FormatException(
         'EasyTier SOCKS port conflicts with a Clash port',
       );
     }
   }
   final proxyName = data.easyTierProxyName;
-  final (:active, :blocked) = resolveEasyTierCidrs(
+  final (:active, :blocked) = easytier.resolveEasyTierCidrs(
     easyTier,
     learnedCidrs: data.easyTierLearnedCidrs,
     blockedCidrs: data.easyTierBlockedCidrs,
@@ -575,7 +575,7 @@ Iterable<PatchEntry> _easyTierEntries(PatchInputs data) {
           'name': proxyName,
           'type': 'socks5',
           'server': '127.0.0.1',
-          'port': easyTierSocksPort,
+          'port': easytier.easyTierSocksPort,
           'udp': true,
         },
       ],

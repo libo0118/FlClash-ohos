@@ -257,11 +257,8 @@ final class OhosSocketFrameChannel implements SessionFrameChannel {
     final activeGen = _connectedGeneration;
     _connectedGeneration = null;
     _pendingFrames.clear();
-    final sub = _socketSub;
+    unawaited(_socketSub?.cancel());
     _socketSub = null;
-    if (sub != null) {
-      unawaited(sub.cancel());
-    }
     final socket = _socket;
     _socket = null;
     if (socket != null) {
@@ -348,6 +345,8 @@ final class OhosSocketFrameChannel implements SessionFrameChannel {
     _closed = true;
     ++_generation;
     _failWaiters(StateError('OHOS socket frame channel closed'));
+    await _socketSub?.cancel();
+    _socketSub = null;
     _teardownSocket(emitDisconnect: false);
     await _frames.close();
     await _events.close();
