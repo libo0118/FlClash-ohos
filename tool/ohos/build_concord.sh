@@ -118,11 +118,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
+LIB_OHOS_ARGS=""
+if [[ -d "$NDK/llvm/lib/aarch64-linux-ohos" ]]; then
+  LIB_OHOS_ARGS="-L$NDK/llvm/lib/aarch64-linux-ohos"
+fi
+
 cat >"$WRAPPER_DIR/${TRIPLE}-clang" <<EOF
 #!/bin/sh
 exec "$NDK/llvm/bin/clang" \\
   --target=aarch64-linux-ohos \\
   --sysroot="$NDK/sysroot" \\
+  $LIB_OHOS_ARGS \\
   -D__MUSL__ "\$@"
 EOF
 cat >"$WRAPPER_DIR/${TRIPLE}-clang++" <<EOF
@@ -130,6 +136,7 @@ cat >"$WRAPPER_DIR/${TRIPLE}-clang++" <<EOF
 exec "$NDK/llvm/bin/clang++" \\
   --target=aarch64-linux-ohos \\
   --sysroot="$NDK/sysroot" \\
+  $LIB_OHOS_ARGS \\
   -D__MUSL__ "\$@"
 EOF
 chmod +x "$WRAPPER_DIR/${TRIPLE}-clang" "$WRAPPER_DIR/${TRIPLE}-clang++"
@@ -144,6 +151,10 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER="$CC_aarch64_unknown_linux
 export CMAKE_TOOLCHAIN_FILE_aarch64_unknown_linux_ohos="$NDK/build/cmake/ohos.toolchain.cmake"
 export CMAKE_GENERATOR_aarch64_unknown_linux_ohos="Ninja"
 export BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_ohos="--target=aarch64-linux-ohos --sysroot=$NDK/sysroot -D__MUSL__"
+# HarmonyOS NDK provides LLVM libc++ (libc++_static + libc++abi), not GNU libstdc++.
+# concord/bins/ohos/build.rs already links c++abi and hides static archives via --exclude-libs,ALL.
+export BORING_BSSL_RUST_CPPLIB="c++_static"
+export CXXSTDLIB_aarch64_unknown_linux_ohos="c++_static"
 export CONCORD_PRODUCT_NAME="${CONCORD_PRODUCT_NAME:-FlClash}"
 
 # Locate host libclang for bindgen (rquickjs-sys) if not already set.
@@ -160,12 +171,13 @@ if [[ -z "${LIBCLANG_PATH:-}" ]]; then
   fi
 fi
 
-# Scrub build-host filesystem paths from release binaries.
+# Scrub build-host filesystem paths and disable C assert()s in release binaries
+# (see concord/.agents/embedding.md: BoringSSL/AWS-LC/quickjs-ng require -DNDEBUG).
 if [[ "$PROFILE" == "release" ]]; then
   CARGO_HOME_EFF="${CARGO_HOME:-$HOME/.cargo}"
   export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$CARGO_HOME_EFF=/src/cargo --remap-path-prefix=$BUILD_DIR=/src/concord"
-  export CFLAGS_aarch64_unknown_linux_ohos="${CFLAGS_aarch64_unknown_linux_ohos:-} -ffile-prefix-map=$CARGO_HOME_EFF=/src/cargo -ffile-prefix-map=$BUILD_DIR=/src/concord"
-  export CXXFLAGS_aarch64_unknown_linux_ohos="${CXXFLAGS_aarch64_unknown_linux_ohos:-} -ffile-prefix-map=$CARGO_HOME_EFF=/src/cargo -ffile-prefix-map=$BUILD_DIR=/src/concord"
+  export CFLAGS_aarch64_unknown_linux_ohos="${CFLAGS_aarch64_unknown_linux_ohos:-} -DNDEBUG -ffile-prefix-map=$CARGO_HOME_EFF=/src/cargo -ffile-prefix-map=$BUILD_DIR=/src/concord"
+  export CXXFLAGS_aarch64_unknown_linux_ohos="${CXXFLAGS_aarch64_unknown_linux_ohos:-} -DNDEBUG -ffile-prefix-map=$CARGO_HOME_EFF=/src/cargo -ffile-prefix-map=$BUILD_DIR=/src/concord"
 fi
 
 CARGO_ARGS=(build -p concord-ohos --locked --target "$TRIPLE")
@@ -199,9 +211,17 @@ elif command -v readelf >/dev/null 2>&1; then
 fi
 
 if [[ -n "$READELF_BIN" ]]; then
-  SONAME_LINE="$("$READELF_BIN" -d "$OUT_SO" | grep -F 'SONAME' || true)"
+  DYNAMIC_OUT="$("$READELF_BIN" -d "$OUT_SO")"
+  SONAME_LINE="$(grep -F 'SONAME' <<<"$DYNAMIC_OUT" || true)"
   if [[ "$SONAME_LINE" != *"[libconcord.so]"* ]]; then
     echo "ERROR: Unexpected SONAME in $OUT_SO: $SONAME_LINE" >&2
+    exit 1
+  fi
+  NEEDED_LINES="$(grep -F '(NEEDED)' <<<"$DYNAMIC_OUT" || true)"
+  echo "Info: Dynamic NEEDED entries in $OUT_SO:"
+  echo "$NEEDED_LINES"
+  if grep -Eq 'libstdc\+\+\.so' <<<"$NEEDED_LINES"; then
+    echo "ERROR: Forbidden libstdc++.so dynamic dependency found in $OUT_SO" >&2
     exit 1
   fi
 fi
