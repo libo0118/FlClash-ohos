@@ -4,6 +4,8 @@ project("core")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_SKIP_RPATH TRUE)
+set(CMAKE_SKIP_BUILD_RPATH TRUE)
 
 message("CMAKE_SOURCE_DIR ${CMAKE_SOURCE_DIR}")
 message("CMAKE_BUILD_TYPE ${CMAKE_BUILD_TYPE}")
@@ -23,6 +25,10 @@ message("LIB_CONCORD_PATH ${LIB_CONCORD_PATH}")
 
 add_library(${CMAKE_PROJECT_NAME} SHARED
         napi_init.cpp)
+
+set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES
+        SKIP_BUILD_RPATH TRUE
+        BUILD_WITH_INSTALL_RPATH FALSE)
 
 if (EXISTS ${LIB_CONCORD_PATH})
     message("Found libconcord.so for ABI ${OHOS_ARCH}")

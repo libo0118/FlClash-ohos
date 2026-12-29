@@ -456,9 +456,26 @@ jobs:
                 url: https://github.com/tljk/mobile_scanner.git
                 ref: v7.4.0-fix-ohos
           EOF
-          yq -i '.hooks.user_defines.sqlite3.source = "sqlite3"' pubspec.yaml
-          yq -i '.hooks.user_defines.sqlite3.url_pattern = "https://github.com/tljk/sqlite3.dart/releases/download/$RELEASE_TAG/$FILENAME"' pubspec.yaml
+          yq -i '.hooks.user_defines.sqlite3.source = "system"' pubspec.yaml
+          yq -i '.hooks.user_defines.sqlite3.name = "sqlite3"' pubspec.yaml
+          yq -i 'del(.hooks.user_defines.sqlite3.url_pattern)' pubspec.yaml
           flutter pub get
+
+      - name: Fetch verified OHOS musl libsqlite3.so
+        run: |
+          set -euo pipefail
+          mkdir -p ohos/entry/libs/arm64-v8a
+          so="ohos/entry/libs/arm64-v8a/libsqlite3.so"
+          curl -fsSL --retry 3 -o "$so" \
+            "https://github.com/tljk/sqlite3.dart/releases/download/sqlite3-3.4.0/libsqlite3.arm64.ohos.so"
+          echo "9d861185c066e5a81b3c4f4b3582323f8594fc7f58f91b13155cfadb73c125ff  $so" | sha256sum -c -
+          READELF_BIN="$(command -v readelf || find "$OHOS_NDK_HOME/native/llvm/bin" -name llvm-readelf | head -n 1)"
+          dynamic="$("$READELF_BIN" -d "$so")"
+          echo "$dynamic" | grep -E 'NEEDED|RPATH|RUNPATH' || true
+          if echo "$dynamic" | grep -qE 'libc\.so\.6|ld-linux-aarch64|/home/runner'; then
+            echo "::error::Fetched libsqlite3.so is not a clean OHOS musl binary!"
+            exit 1
+          fi
 
       - name: Re-apply pub-cache material_ui & cupertino_ui patch for TargetPlatform.ohos
         run: node .github/patch-pub-ui-ohos.cjs
@@ -471,13 +488,50 @@ jobs:
           test -s ohos/core/libs/arm64-v8a/libconcord.so
           test -s ohos/entry/libs/easytier-ohrs.har
           dart setup.dart ohos --env stable --targets hap -v
-          test -n "$(find dist -type f -name '*.hap' -print -quit)"
+          hap_path="$(find dist -type f -name '*.hap' -print -quit)"
+          test -n "$hap_path"
+
+          # Mandatory HAP ELF verification gate: ensure all native libs are present and pure OHOS musl.
+          tmp_hap="$(mktemp -d)"
+          trap 'rm -rf "$tmp_hap"' EXIT
+          unzip -q "$hap_path" 'libs/arm64-v8a/*.so' -d "$tmp_hap"
+          READELF_BIN="$(command -v readelf || find "$OHOS_NDK_HOME/native/llvm/bin" -name llvm-readelf | head -n 1)"
+          for lib in libconcord.so libcore.so libeasytier_ohrs.so libsqlite3.so libapp.so libflutter.so; do
+            f="$tmp_hap/libs/arm64-v8a/$lib"
+            test -s "$f" || { echo "::error::Missing or empty $lib inside $hap_path"; exit 1; }
+            echo "=== $lib ==="
+            ls -lh "$f"
+          done
+          # DoNativeStrip strips debug_info inside the HAP, so verify the preserved GNU BuildID instead of raw file SHA-256.
+          sqlite_notes="$("$READELF_BIN" -n "$tmp_hap/libs/arm64-v8a/libsqlite3.so")"
+          echo "$sqlite_notes"
+          echo "$sqlite_notes" | grep -q '5c5b2acd288c4c4debf6bfd53f9a2787086f454d' || {
+            echo "::error::libsqlite3.so BuildID mismatch inside $hap_path!"
+            exit 1
+          }
+          sqlite_dyn="$("$READELF_BIN" -d "$tmp_hap/libs/arm64-v8a/libsqlite3.so")"
+          echo "$sqlite_dyn" | grep -qE 'NEEDED.*\[libc\.so\]' || {
+            echo "::error::libsqlite3.so inside $hap_path does not link OHOS musl libc.so!"
+            exit 1
+          }
+          for lib in libconcord.so libcore.so libeasytier_ohrs.so libsqlite3.so; do
+            f="$tmp_hap/libs/arm64-v8a/$lib"
+            dynamic="$("$READELF_BIN" -d "$f")"
+            echo "--- readelf -d $lib ---"
+            echo "$dynamic" | grep -E 'NEEDED|RPATH|RUNPATH|SONAME' || true
+            if echo "$dynamic" | grep -qE 'libc\.so\.6|ld-linux-aarch64|/home/runner'; then
+              echo "::error::$lib inside HAP contains forbidden glibc or host RUNPATH entry!"
+              exit 1
+            fi
+          done
+
           {
             printf 'FlClash: %s\n' "$GITHUB_SHA"
             printf 'Concord: %s\n' "$(git -C concord rev-parse HEAD)"
             printf 'EasyTier: %s (workers=%s)\n' "$EASYTIER_REF" "$EASYTIER_WORKER_THREADS"
             printf 'Flutter: %s (%s)\n' "$FLUTTER_TAG" "$FLUTTER_REF"
             printf 'OHOS_SDK: %s\n' "$OHOS_SDK_VERSION"
+            printf 'SQLite3: sqlite3-3.4.0 libsqlite3.arm64.ohos.so (9d861185...)\n'
             printf 'Signing: unsigned\n'
           } > dist/build-source.txt
           (cd dist && sha256sum *.hap build-source.txt > sha256sums.txt)
