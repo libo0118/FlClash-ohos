@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/upstream_anchor.dart';
@@ -12,7 +14,8 @@ void main() {
         vpn.upstreamGatewayAnchors,
         ['192.168.10.252:9090', '192.168.6.252:9090'],
       );
-      final roundTrip = VpnProps.fromJson(vpn.toJson());
+      final encoded = jsonDecode(jsonEncode(vpn)) as Map<String, dynamic>;
+      final roundTrip = VpnProps.fromJson(encoded);
       expect(roundTrip, equals(vpn));
     });
 
@@ -30,7 +33,7 @@ void main() {
         upstreamGatewayAnchors: ['192.168.10.252:9090'],
         desiredMode: 'rule',
       );
-      final json = options.toJson();
+      final json = jsonDecode(jsonEncode(options)) as Map<String, dynamic>;
       expect(json['autoDirectOnUpstreamGateway'], isTrue);
       expect(json['upstreamGatewayAnchors'], ['192.168.10.252:9090']);
       expect(json['desiredMode'], 'rule');
