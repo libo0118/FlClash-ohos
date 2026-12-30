@@ -17,6 +17,7 @@ import ConcordLocalClient from '../utils/ConcordLocalClient'
 import PowerManager from '../managers/PowerManager'
 import NetworkManager, { PhysicalNetworkSnapshot } from '../managers/NetworkManager'
 import VpnCardManager from '../managers/VpnCardManager'
+import { publishEvent } from '../utils/Event'
 
 const IPV4_ADDRESS = '172.19.0.1/30'
 const IPV6_ADDRESS = 'fdfe:dcba:9876::1/126'
@@ -328,6 +329,9 @@ export default class VpnExtAbility extends VpnExtensionAbility {
 
   onDestroy(): void {
     new VpnCardManager(this.context).publish('stopped', false)
+    if (this.tunStarted || this.runTime !== 0) {
+      publishEvent('SERVICE_STOP', '').catch(() => {})
+    }
     this.recordDiagnostic('VPN', 'info', '扩展销毁，开始清理')
     this.destroyed = true
     ++this.startGeneration

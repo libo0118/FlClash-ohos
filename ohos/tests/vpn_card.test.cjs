@@ -35,6 +35,8 @@ class FlutterAbility {
   onDestroy() {}
   onForeground() {}
   onBackground() {}
+  onMemoryLevel() {}
+  getFlutterEngine() { return null }
   configureFlutterEngine() {}
 }
 const state = {
@@ -61,6 +63,13 @@ const context = vm.createContext({
   util: { generateRandomUUID: () => `private-token-${++token}` },
   FlutterAbility, MethodChannel: Channel, EventChannel, ResultStub, CallbackStub, ServiceObservation,
   AppPlugin: class {}, GeneratedPluginRegistrant: { registerWith() {} },
+  NotificationManager: class {
+    subscribe() { return Promise.resolve() }
+    unsubscribe() { return Promise.resolve() }
+    startContinuousTask() { return Promise.resolve() }
+    stopContinuousTask() { return Promise.resolve() }
+  },
+  AbilityConstant: { MemoryLevel: { MEMORY_LEVEL_MODERATE: 0, MEMORY_LEVEL_LOW: 1, MEMORY_LEVEL_CRITICAL: 2 } },
   globalState: state, RunState: { stop: 'stop', start: 'start', pending: 'pending' },
   ChunkedSender: class {}, ChunkedReader: class {}, VpnOptions: class {}, State: class {},
   console, publishEvent: () => Promise.resolve(),

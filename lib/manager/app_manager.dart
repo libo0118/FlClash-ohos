@@ -13,6 +13,34 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+const ohosImageCacheMaxEntries = 120;
+const ohosImageCacheMaxBytes = 32 << 20;
+
+void configureOhosImageCache({required bool isOhos, ImageCache? imageCache}) {
+  if (!isOhos) {
+    return;
+  }
+  final cache = imageCache ?? PaintingBinding.instance.imageCache;
+  cache.maximumSize = ohosImageCacheMaxEntries;
+  cache.maximumSizeBytes = ohosImageCacheMaxBytes;
+}
+
+void clearOhosImageCache({required bool isOhos, ImageCache? imageCache}) {
+  if (!isOhos) {
+    return;
+  }
+  final cache = imageCache ?? PaintingBinding.instance.imageCache;
+  cache.clear();
+  cache.clearLiveImages();
+}
+
+bool shouldClearOhosImageCache(AppLifecycleState state) => switch (state) {
+  AppLifecycleState.hidden || AppLifecycleState.paused => true,
+  AppLifecycleState.resumed ||
+  AppLifecycleState.inactive ||
+  AppLifecycleState.detached => false,
+};
+
 class AppStateManager extends ConsumerStatefulWidget {
   final Widget child;
 
@@ -27,6 +55,7 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
   @override
   void initState() {
     super.initState();
+    configureOhosImageCache(isOhos: system.isOhos);
     WidgetsBinding.instance.addObserver(this);
     // A desktop build started to the tray mounts while hidden, and a paused
     // render never runs a post-frame callback.
@@ -107,6 +136,9 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
   @override
   Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
     _updateVisible(state);
+    if (shouldClearOhosImageCache(state)) {
+      clearOhosImageCache(isOhos: system.isOhos);
+    }
     if (state == AppLifecycleState.resumed) {
       unawaited(ref.read(locationPermissionsProvider.notifier).refresh());
       // A certificate removed meanwhile stops decryption before the next start.
@@ -120,6 +152,12 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
         ref.read(routeTrackerProvider.notifier).markResumed();
       });
     }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    super.didHaveMemoryPressure();
+    clearOhosImageCache(isOhos: system.isOhos);
   }
 
   @override

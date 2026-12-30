@@ -344,6 +344,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       globalState.runTime = runTime
       if (globalState.runState !== RunState.pending) {
         globalState.runState = runTime === 0 ? RunState.stop : RunState.start
+        this.parent.setBackgroundKeepAlive(runTime !== 0)
         this.cardManager.publish(runTime === 0 ? 'stopped' : 'connected')
       }
     }).catch(() => { this.cardManager.publish('failed', false) })
@@ -411,6 +412,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       this.obsFailure = 'service'
       this.obsFailureMessage = message
       this.lastAnchorBypass = { active: false, anchor: '' }
+      this.parent.setBackgroundKeepAlive(false)
       ++this.cardStateRevision
       this.cardPending = false
       this.cardManager.publish('failed', false)
@@ -486,6 +488,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       this.obsActiveOptions = null
       this.obsStartedAt = 0
       this.lastAnchorBypass = { active: false, anchor: '' }
+      this.parent.setBackgroundKeepAlive(false)
       ++this.cardStateRevision
       this.cardManager.publish('stopped')
       this.emitObservation()
@@ -554,6 +557,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
         this.obsSettled = true
         this.obsStartedAt = runTime
         if (!this.obsActiveOptions) this.obsActiveOptions = globalState.state?.vpnOptions ?? new VpnOptions()
+        this.parent.setBackgroundKeepAlive(true)
         this.emitObservation()
         result.success(runTime)
       } else {
@@ -562,6 +566,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
         this.obsSettled = true
         this.obsActiveOptions = null
         this.obsStartedAt = 0
+        this.parent.setBackgroundKeepAlive(false)
         this.emitObservation()
         result.success(null)
       }
@@ -605,10 +610,12 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
           globalState.observationSerial += 1
           this.obsActiveOptions = options
           this.obsStartedAt = globalState.runTime
+          this.parent.setBackgroundKeepAlive(true)
         } else {
           this.obsWanted = false
           this.obsActiveOptions = null
           this.obsStartedAt = 0
+          this.parent.setBackgroundKeepAlive(false)
           if (message) {
             this.obsFailure = 'service'
             this.obsFailureMessage = message
@@ -630,6 +637,9 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
         finish(0, `VPN 启动请求: ${error.message ?? error}`)
       })
       return
+    }
+    if (globalState.runState === RunState.start) {
+      this.parent.setBackgroundKeepAlive(true)
     }
     result.success(v097Contract ? null : globalState.runState === RunState.start)
   }
@@ -657,6 +667,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
           this.obsActiveOptions = null
           this.obsStartedAt = 0
           this.lastAnchorBypass = { active: false, anchor: '' }
+          this.parent.setBackgroundKeepAlive(false)
         }
         ++this.cardStateRevision
         this.cardManager.publish(message ? 'failed' : runTime !== 0 ? 'connected' : 'stopped')
@@ -683,6 +694,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
     this.obsSettled = true
     this.obsActiveOptions = null
     this.obsStartedAt = 0
+    this.parent.setBackgroundKeepAlive(false)
     this.emitObservation()
     result.success(v097Contract ? 0 : true)
   }
@@ -731,6 +743,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
           this.obsStartedAt = globalState.runTime
           this.obsFailure = null
           this.obsFailureMessage = null
+          this.parent.setBackgroundKeepAlive(true)
           logService('info', `handleRestart: rebuilt TUN ok (runTime=${globalState.runTime})`)
         } else {
           this.obsWanted = false
@@ -739,6 +752,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
           this.obsStartedAt = 0
           this.obsFailure = message ? 'service' : null
           this.obsFailureMessage = message || null
+          this.parent.setBackgroundKeepAlive(false)
           logService('error', `handleRestart: rebuild failed: ${message}`)
         }
         ++this.cardStateRevision
@@ -770,6 +784,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       globalState.runTime = runTime
       if (globalState.runState !== RunState.pending) {
         globalState.runState = runTime === 0 ? RunState.stop : RunState.start
+        this.parent.setBackgroundKeepAlive(runTime !== 0)
       }
     }).finally(() => {
       result.success(globalState.runTime)

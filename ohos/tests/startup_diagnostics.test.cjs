@@ -114,6 +114,7 @@ async function main() {
     handleInit: async () => {},
     handleInitCore: async () => JSON.stringify({ socketPath: '/private/files/concord.sock', token: 'b'.repeat(64) }),
     handleGetRunTime: async () => 0,
+    setBackgroundKeepAlive() {},
     handleStartService: async (_options, _time, stub) => {
       stub.onResult(0, `startup failed with secret=${secret}`)
     },

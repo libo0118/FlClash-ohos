@@ -180,11 +180,39 @@ function testPowerAndNotificationContracts() {
   assert.match(power, /SCREEN_ON/, 'PowerManager must subscribe to SCREEN_ON')
   assert.match(power, /DEVICE_IDLE_MODE_CHANGED/, 'PowerManager must subscribe to DEVICE_IDLE_MODE_CHANGED')
 
+  const moduleJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'ohos/entry/src/main/module.json5'), 'utf8'))
+  for (const abilityName of ['EntryAbility', 'TempAbility']) {
+    const ability = moduleJson.module.abilities.find((item) => item.name === abilityName)
+    assert.ok(ability, `module.json5 must declare ${abilityName}`)
+    assert.ok(
+      Array.isArray(ability.backgroundModes) && ability.backgroundModes.includes('taskKeeping'),
+      `module.json5 must enable taskKeeping backgroundMode on ${abilityName}`,
+    )
+  }
+
   const notif = readEts('managers/NotificationManager.ets')
-  assert.ok(
-    !/TASK_KEEPING/.test(notif),
-    'NotificationManager must not hold TASK_KEEPING on the main Flutter UI process',
-  )
+  assert.match(notif, /BackgroundMode\.TASK_KEEPING/, 'NotificationManager must start TASK_KEEPING while VPN runs')
+  assert.match(notif, /RETRY_DELAYS_MS:\s*number\[\]\s*=\s*\[1000,\s*3000,\s*5000\]/, 'NotificationManager must cap cancel retries to 3 bounded attempts')
+  assert.match(notif, /startContinuousTask\s*\(/, 'NotificationManager must expose startContinuousTask()')
+  assert.match(notif, /stopContinuousTask\s*\(/, 'NotificationManager must expose stopContinuousTask()')
+  assert.match(notif, /stopBackgroundRunning\s*\(/, 'NotificationManager must stop background task on release')
+  assert.match(notif, /off\s*\(\s*'continuousTaskCancel'\s*\)/, 'NotificationManager must unregister continuousTaskCancel on stop')
+  assert.match(notif, /'SERVICE_STOP'/, 'NotificationManager must subscribe to SERVICE_STOP')
+
+  const entrySrc = readEts('entryability/EntryAbility.ets')
+  assert.match(entrySrc, /new NotificationManager\s*\(/, 'EntryAbility must own NotificationManager')
+  assert.match(entrySrc, /setBackgroundKeepAlive\s*\(active:\s*boolean\)/, 'EntryAbility must expose setBackgroundKeepAlive(active)')
+  assert.match(entrySrc, /notifyLowMemoryWarning\s*\(\s*\)/, 'EntryAbility must call FlutterNapi.notifyLowMemoryWarning()')
+  assert.match(entrySrc, /sendMemoryPressureWarning\s*\(\s*\)/, 'EntryAbility must call SystemChannel.sendMemoryPressureWarning()')
+  assert.match(entrySrc, /onMemoryLevel\s*\(/, 'EntryAbility must override onMemoryLevel')
+  assert.match(entrySrc, /onBackground\s*\([\s\S]*?releaseFlutterMemory\s*\(\s*\)/, 'EntryAbility.onBackground must trigger releaseFlutterMemory()')
+
+  const pluginSrc = readEts('plugins/ServicePlugin.ets')
+  assert.match(pluginSrc, /setBackgroundKeepAlive\s*\(\s*true\s*\)/, 'ServicePlugin must enable TASK_KEEPING when VPN runs')
+  assert.match(pluginSrc, /setBackgroundKeepAlive\s*\(\s*false\s*\)/, 'ServicePlugin must disable TASK_KEEPING when VPN stops/fails')
+
+  const vpnSrc = readEts('extensionAbility/VpnExtAbility.ets')
+  assert.match(vpnSrc, /publishEvent\s*\(\s*'SERVICE_STOP'/, 'VpnExtAbility must publish SERVICE_STOP on destroy when active')
 }
 
 function testUpstreamAnchorAutoDirectContract() {

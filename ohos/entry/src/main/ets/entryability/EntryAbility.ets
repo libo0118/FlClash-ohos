@@ -13,6 +13,7 @@ import { ChunkedSender, ChunkedReader } from '../utils/Rpc';
 import ServicePlugin from '../plugins/ServicePlugin';
 import AbilityConstant from '@ohos.app.ability.AbilityConstant';
 import AppPlugin from '../plugins/AppPlugin';
+import NotificationManager from '../managers/NotificationManager';
 import VpnCardManager, { VpnCardReply, VpnCardRequest } from '../managers/VpnCardManager';
 
 interface Connection {
@@ -52,6 +53,7 @@ export class ResultStub extends rpc.RemoteObject {
 
 export default class EntryAbility extends FlutterAbility {
   private servicePlugin: ServicePlugin | undefined
+  private notificationManager: NotificationManager | undefined
   private sender: ChunkedSender = new ChunkedSender()
   private connecting: Promise<Connection> | undefined
   private disconnecting: Promise<void> | undefined
@@ -72,6 +74,8 @@ export default class EntryAbility extends FlutterAbility {
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     super.onCreate(want, launchParam)
+    this.notificationManager = new NotificationManager(this.context)
+    this.notificationManager.subscribe().catch(() => {})
     const manager = new VpnCardManager(this.context)
     manager.setReady(false)
     manager.publish('unknown', false)
@@ -129,14 +133,49 @@ export default class EntryAbility extends FlutterAbility {
     this.handleSetScreenState(true).catch(() => {})
   }
 
+  private releaseFlutterMemory(): void {
+    const engine = this.getFlutterEngine()
+    if (!engine) return
+    // Verified on CPF-Flutter/flutter_flutter@6a06546f:
+    // FlutterEngine.getFlutterNapi().notifyLowMemoryWarning() purges raster/GL
+    // caches & hints Dart GC; SystemChannel.sendMemoryPressureWarning() fires
+    // WidgetsBindingObserver.didHaveMemoryPressure() on the Dart side.
+    try {
+      engine.getFlutterNapi().notifyLowMemoryWarning()
+    } catch (_) {}
+    try {
+      engine.getSystemChannel()?.sendMemoryPressureWarning()
+    } catch (_) {}
+  }
+
+  setBackgroundKeepAlive(active: boolean): void {
+    if (!this.notificationManager) return
+    if (active) {
+      this.notificationManager.startContinuousTask().catch(() => {})
+    } else {
+      this.notificationManager.stopContinuousTask().catch(() => {})
+    }
+  }
+
   onBackground(): void {
     super.onBackground()
     this.handleSetScreenState(false).catch(() => {})
+    this.releaseFlutterMemory()
+  }
+
+  onMemoryLevel(level: AbilityConstant.MemoryLevel): void {
+    super.onMemoryLevel(level)
+    // FlutterAbility.onMemoryLevel already invokes delegate.onLowMemory() on CRITICAL.
+    if (level !== AbilityConstant.MemoryLevel.MEMORY_LEVEL_CRITICAL) {
+      this.releaseFlutterMemory()
+    }
   }
 
   onDestroy(): void {
     this.callee.off('vpnCardToggle')
     this.callee.off('vpnCardRefresh')
+    this.notificationManager?.unsubscribe().catch(() => {})
+    this.notificationManager = undefined
     new VpnCardManager(this.context).setReady(false)
     new VpnCardManager(this.context).publish('unknown', false)
     super.onDestroy()
