@@ -205,6 +205,14 @@ function testUpstreamAnchorAutoDirectContract() {
   assert.match(vpnSrc, /ANCHOR_PROBE_TIMEOUT_MS\s*=\s*500\b/, 'VpnExtAbility anchor probe timeout must be 500ms')
   assert.match(vpnSrc, /function matchAnchorsForSnapshot\s*\(/, 'VpnExtAbility must define matchAnchorsForSnapshot')
   assert.match(vpnSrc, /!snapshot\.isWifiOrEthernet/, 'matchAnchorsForSnapshot must short-circuit non-WiFi/Ethernet')
+  const matcherMatch = vpnSrc.match(/export function matchAnchorsForSnapshot[\s\S]*?^\}/m)
+  assert.ok(matcherMatch, 'must locate matchAnchorsForSnapshot function body')
+  const matcherBody = matcherMatch[0].replace(/\/\/[^\n]*/g, '')
+  assert.match(matcherBody, /snapshot\.gateways\.includes\s*\(/, 'matchAnchorsForSnapshot must strictly match default gateway via snapshot.gateways.includes(...)')
+  assert.ok(
+    !matcherBody.includes('isIpInSubnet'),
+    'matchAnchorsForSnapshot must not fall back to isIpInSubnet (prevents direct bypass under .1 DHCP gateway)',
+  )
   assert.match(vpnSrc, /http:\/\/\$\{anchor\}\/version/, 'VpnExtAbility must probe http://<anchor>/version')
   assert.match(vpnSrc, /connectTimeout:\s*ANCHOR_PROBE_TIMEOUT_MS/, 'anchor probe must set 500ms connectTimeout')
   assert.match(vpnSrc, /readTimeout:\s*ANCHOR_PROBE_TIMEOUT_MS/, 'anchor probe must set 500ms readTimeout')

@@ -8,8 +8,8 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/access_ohos.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class AccessView extends ConsumerStatefulWidget {
@@ -439,8 +439,6 @@ class _AccessViewState extends ConsumerState<AccessView>
             OhosAccessControlBar(
               accessControl: accessControl,
               topPadding: context.contentTopPadding,
-              onToggleEnable: (enable) =>
-                  _update((state) => state.copyWith(enable: enable)),
               onModeChanged: (mode) =>
                   _update((state) => state.copyWith(mode: mode)),
               onPickFromSystem: _handlePickFromSystem,
@@ -550,16 +548,18 @@ class _AccessViewState extends ConsumerState<AccessView>
             : null,
         iconActions: [?selectAllAction],
         menuItems: _buildMenuItems(context, accessControl),
-        body: _buildScaffoldBody(
-          context: context,
-          accessControl: accessControl,
-          packages: packages,
-          viewPackages: viewPackages,
-          indices: indices,
-          viewPackageNames: viewPackageNames,
-          isSearching: query.isNotEmpty,
-          needsInstalledAppsPermission: needsInstalledAppsPermission,
-          showEasyTierWarning: showEasyTierWarning,
+        body: Builder(
+          builder: (bodyContext) => _buildScaffoldBody(
+            context: bodyContext,
+            accessControl: accessControl,
+            packages: packages,
+            viewPackages: viewPackages,
+            indices: indices,
+            viewPackageNames: viewPackageNames,
+            isSearching: query.isNotEmpty,
+            needsInstalledAppsPermission: needsInstalledAppsPermission,
+            showEasyTierWarning: showEasyTierWarning,
+          ),
         ),
       ),
     );
@@ -612,7 +612,7 @@ class _PackageListState extends ConsumerState<_PackageList>
       child: PrismListView(
         controller: _controller,
         padding: EdgeInsets.only(
-          top: context.contentTopPadding,
+          top: system.isOhos ? 4 : context.contentTopPadding,
           bottom: context.bottomInset,
         ),
         scrollCacheExtent: arrivalCacheExtent,
@@ -746,7 +746,9 @@ class PackageListItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListItem.checkbox(
-      leading: PackageIcon(packageName: package.packageName, size: 48),
+      leading: system.isOhos
+          ? OhosPackageLeading(label: package.label)
+          : PackageIcon(packageName: package.packageName, size: 48),
       title: Text(
         package.label,
         style: const TextStyle(overflow: TextOverflow.ellipsis),

@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
+import 'package:fl_clash/views/dashboard/style.dart';
+import 'package:fl_clash/views/dashboard/widgets/tailnet_hero.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -48,43 +51,26 @@ class _EasyTierDetailsPageState extends ConsumerState<EasyTierDetailsPage> {
         IconButtonData(
           glyph: AppGlyphs.refresh,
           tooltip: '刷新',
+          isLoading: monitor.loading,
           onPressed: monitor.loading
               ? null
               : () => unawaited(notifier.refresh(activate: false)),
         ),
       ],
-      body: Builder(
-        builder: (context) => SingleChildScrollView(
-          padding: const EdgeInsets.all(16).copyWith(
-            top: context.contentTopPadding,
-            bottom: 16 + context.bottomInset,
-          ),
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1000),
-              child: EasyTierDetailsBody(
-                monitor: monitor,
-                onRefresh: monitor.loading
-                    ? null
-                    : () => unawaited(notifier.refresh(activate: false)),
-                onActivate: monitor.loading
-                    ? null
-                    : () => unawaited(notifier.refresh(activate: true)),
-              ),
-            ),
-          ),
-        ),
+      body: EasyTierDetailsBody(
+        monitor: monitor,
+        onRefresh: monitor.loading
+            ? null
+            : () => unawaited(notifier.refresh(activate: false)),
+        onActivate: monitor.loading
+            ? null
+            : () => unawaited(notifier.refresh(activate: true)),
       ),
     );
   }
 }
 
 class EasyTierDetailsBody extends StatelessWidget {
-  final EasyTierMonitorState monitor;
-  final VoidCallback? onRefresh;
-  final VoidCallback? onActivate;
-
   const EasyTierDetailsBody({
     super.key,
     required this.monitor,
@@ -92,421 +78,405 @@ class EasyTierDetailsBody extends StatelessWidget {
     this.onActivate,
   });
 
+  final EasyTierMonitorState monitor;
+  final VoidCallback? onRefresh;
+  final VoidCallback? onActivate;
+
   @override
   Widget build(BuildContext context) {
     final nodes = monitor.snapshot.nodes;
-    if (nodes.isEmpty) {
-      return _buildEmptyState(context);
+    final runningNodes = nodes.where((n) => n.state == 'running').toList();
+    if (runningNodes.isEmpty) {
+      return _EasyTierPrompt(
+        monitor: monitor,
+        onRefresh: onRefresh,
+        onActivate: onActivate,
+      );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < nodes.length; i++) ...[
-          if (i > 0) const SizedBox(height: 24),
-          _EasyTierNodeSection(
-            node: nodes[i],
-            loading: monitor.loading,
-            onRefresh: onRefresh,
-            onActivate: onActivate,
-          ),
-        ],
-      ],
+    final padding = context.listInsets.page(
+      top: context.contentTopPadding,
+      bottom: context.listInsets.margin + context.bottomInset,
     );
-  }
-
-  Widget _buildEmptyState(BuildContext context) {
-    final secondaryStyle = AppTextStyle.subheadline
-        .of(context)
-        .copyWith(color: context.colorScheme.onSurfaceVariant);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Card(
-          radius: AppCorner.xl,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '订阅未包含 EasyTier',
-                  style: AppTextStyle.headline.of(context),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  monitor.rpcError ??
-                      '在当前订阅 YAML 的 proxies 中声明 type: easytier 节点后，这里会自动展示节点状态与 P2P 连通性。',
-                  style: secondaryStyle,
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: padding,
+          sliver: SliverMainAxisGroup(
+            slivers: [
+              for (var i = 0; i < runningNodes.length; i++) ...[
+                if (i > 0)
+                  const SliverToBoxAdapter(
+                    child: SizedBox(height: infoSectionSpacing),
+                  ),
+                _EasyTierNodeSliver(
+                  node: runningNodes[i],
+                  lastNode: i == runningNodes.length - 1,
                 ),
               ],
-            ),
+            ],
           ),
-        ),
-        const SizedBox(height: 16),
-        generateSection(
-          items: [
-            ListItem(
-              title: const Text('刷新状态'),
-              trailing: monitor.loading
-                  ? const ActivityIndicator(size: 18)
-                  : const GlyphIcon(AppGlyphs.refresh, size: 18),
-              onTap: onRefresh,
-            ),
-          ],
         ),
       ],
     );
   }
 }
 
-class _EasyTierNodeSection extends StatelessWidget {
-  final EasyTierNodeStatus node;
-  final bool loading;
-  final VoidCallback? onRefresh;
-  final VoidCallback? onActivate;
-
-  const _EasyTierNodeSection({
-    required this.node,
-    required this.loading,
+class _EasyTierPrompt extends StatelessWidget {
+  const _EasyTierPrompt({
+    required this.monitor,
     this.onRefresh,
     this.onActivate,
   });
 
+  final EasyTierMonitorState monitor;
+  final VoidCallback? onRefresh;
+  final VoidCallback? onActivate;
+
   @override
   Widget build(BuildContext context) {
-    final l10n = context.appLocalizations;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildOverviewCard(context),
-        const SizedBox(height: 16),
-        generateSection(
-          items: [
-            ListItem(
-              title: const Text('激活 / 检测 P2P'),
-              subtitle: const Text('按需启动 EasyTier 并获取实时直连/中继快照'),
-              trailing: loading
-                  ? const ActivityIndicator(size: 18)
-                  : const GlyphIcon(AppGlyphs.bolt, size: 18),
-              onTap: onActivate,
-            ),
-            ListItem(
-              title: const Text('刷新状态'),
-              subtitle: const Text('仅读取当前运行态，不主动唤醒待命节点'),
-              trailing: const GlyphIcon(AppGlyphs.refresh, size: 18),
-              onTap: onRefresh,
-            ),
-          ],
+    final l = context.appLocalizations;
+    final node = monitor.primary;
+    final state = monitor.activating ? 'starting' : node?.state;
+    final (scene, label, description, action) = switch (state) {
+      'starting' => (
+        TailnetPhase.connecting,
+        l.easyTierPeersStarting,
+        '正在连接 EasyTier 网络并探测 P2P 节点…',
+        const ActivityIndicator() as Widget,
+      ),
+      'failed' => (
+        TailnetPhase.failed,
+        l.delayFailed,
+        node?.error ?? monitor.rpcError ?? 'EasyTier 启动失败，请检查订阅配置或网络状态。',
+        TonalButton(
+          size: TonalButtonSize.bar,
+          label: '重试激活',
+          onPressed: onActivate,
         ),
-        if (node.state == 'running') ...[
-          const SizedBox(height: 20),
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 12),
-            child: Text(
-              l10n.easyTierPeerCount(node.peers.length),
+      ),
+      'idle' => (
+        TailnetPhase.idle,
+        '待按需激活',
+        '订阅中的 ${node!.name}（*.${node.zone}）已生效，未触发流量前保持零内存占用。',
+        TonalButton(
+          size: TonalButtonSize.bar,
+          label: '激活并检测 P2P',
+          onPressed: onActivate,
+        ),
+      ),
+      _ => (
+        TailnetPhase.off,
+        '订阅未包含 EasyTier',
+        monitor.rpcError ??
+            '在订阅 YAML 的 proxies 中声明 type: easytier 节点后，这里会自动展示节点与 P2P 状态。',
+        TonalButton(
+          size: TonalButtonSize.bar,
+          label: '刷新状态',
+          onPressed: onRefresh,
+        ),
+      ),
+    };
+    return Align(
+      alignment: const Alignment(0, -0.2),
+      child: SingleChildScrollView(
+        padding: context.listInsets.page(
+          top: context.contentTopPadding,
+          bottom: context.bottomInset + context.listInsets.margin,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TailnetScene(
+              phase: scene,
+              ring: context.surfaceLevel.colorOf(context.colorScheme),
+            ),
+            const SizedBox(height: infoSectionSpacing),
+            Text(
+              label,
+              textAlign: TextAlign.center,
               style: AppTextStyle.headline.of(context),
             ),
+            const SizedBox(height: infoSectionContentGap),
+            Text(
+              description,
+              textAlign: TextAlign.center,
+              style: AppTextStyle.subheadline
+                  .of(context)
+                  .copyWith(color: context.colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: infoSectionSpacing),
+            action,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EasyTierNodeSliver extends ConsumerWidget {
+  const _EasyTierNodeSliver({required this.node, required this.lastNode});
+
+  final EasyTierNodeStatus node;
+  final bool lastNode;
+
+  static int _comparePeers(EasyTierPeerStatus a, EasyTierPeerStatus b) {
+    final la = a.latencyMs;
+    final lb = b.latencyMs;
+    if (la != null && lb != null && la != lb) return la.compareTo(lb);
+    if (la != null && lb == null) return -1;
+    if (la == null && lb != null) return 1;
+    return a.hostname.toLowerCase().compareTo(b.hostname.toLowerCase());
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = context.appLocalizations;
+    final directPeers = node.peers.where((p) => p.isDirect).toList()
+      ..sort(_comparePeers);
+    final relayPeers = node.peers.where((p) => !p.isDirect).toList()
+      ..sort(_comparePeers);
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            children: [
+              _EasyTierHeroCard(node: node),
+              _EasyTierDeviceSection(node: node),
+            ],
           ),
-          if (node.peers.isEmpty)
-            Card(
-              radius: AppCorner.xl,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  l10n.easyTierPeersEmpty,
-                  style: AppTextStyle.subheadline
-                      .of(context)
-                      .copyWith(color: context.colorScheme.onSurfaceVariant),
-                ),
-              ),
-            )
-          else
-            LayoutBuilder(
-              builder: (context, constraints) => Wrap(
-                spacing: 14,
-                runSpacing: 14,
-                children: [
-                  for (final peer in node.peers)
-                    SizedBox(
-                      width: constraints.maxWidth >= 720
-                          ? (constraints.maxWidth - 14) / 2
-                          : constraints.maxWidth,
-                      child: _EasyTierPeerCard(peer: peer),
-                    ),
-                ],
-              ),
+        ),
+        if (node.peers.isEmpty)
+          SliverToBoxAdapter(
+            child: generateSection(
+              title: l.meshDevices,
+              items: [ListItem(title: Text(l.easyTierPeersEmpty))],
+              last: lastNode,
+            ),
+          )
+        else ...[
+          if (directPeers.isNotEmpty)
+            generateSliverSection(
+              title: 'P2P 直连 (${directPeers.length})',
+              items: directPeers,
+              itemBuilder: (peer) => _EasyTierPeerItem(peer: peer),
+              last: lastNode && relayPeers.isEmpty,
+            ),
+          if (relayPeers.isNotEmpty)
+            generateSliverSection(
+              title: '中继节点 (${relayPeers.length})',
+              items: relayPeers,
+              itemBuilder: (peer) => _EasyTierPeerItem(peer: peer),
+              last: lastNode,
             ),
         ],
       ],
     );
   }
+}
 
-  Widget _buildOverviewCard(BuildContext context) {
-    final l10n = context.appLocalizations;
-    final scheme = context.colorScheme;
-    final secondaryStyle = AppTextStyle.subheadline
-        .of(context)
-        .copyWith(color: scheme.onSurfaceVariant);
-    final (badgeText, badgeBg, badgeFg) = switch (node.state) {
-      'running' => (
-        l10n.easyTierPeersRunning,
-        scheme.successContainer,
-        scheme.onSuccessContainer,
-      ),
-      'starting' => (
-        l10n.easyTierPeersStarting,
-        scheme.warningContainer,
-        scheme.onWarningContainer,
-      ),
-      'failed' => (
-        l10n.delayFailed,
-        scheme.errorContainer,
-        scheme.onErrorContainer,
-      ),
-      _ => (
-        '待按需激活',
-        context.raisedSurfaceLevel.colorOf(scheme),
-        scheme.onSurfaceVariant,
-      ),
-    };
+class _EasyTierHeroCard extends ConsumerWidget {
+  const _EasyTierHeroCard({required this.node});
+
+  final EasyTierNodeStatus node;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colorScheme = context.colorScheme;
+    final l = context.appLocalizations;
+    final gap = cardSpacingOf(context, ref.watch(viewModeProvider));
+    final subtitle = node.name.isNotEmpty
+        ? '${node.name} · *.${node.zone}'
+        : '*.${node.zone}';
     return Card(
-      radius: AppCorner.xl,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: SelectableText(
-                    node.name,
-                    style: AppTextStyle.title3.of(context, emphasized: true),
-                  ),
+      shape: AppShape.all(AppCorner.listGroup),
+      padding: LargeCardInsets.narrow,
+      child: Column(
+        spacing: LargeCardInsets.narrow.top,
+        children: [
+          Row(
+            spacing: gap,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l.connected,
+                      style: AppTextStyle.title2.of(context, emphasized: true),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyle.subheadline
+                          .of(context)
+                          .copyWith(color: colorScheme.onSurfaceVariant),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: ShapeDecoration(
-                    color: badgeBg,
-                    shape: AppShape.full,
-                  ),
-                  child: Text(
-                    badgeText,
-                    style: AppTextStyle.caption1
-                        .of(context)
-                        .copyWith(color: badgeFg),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              '*.${node.zone}'
-              '${node.hostname.isNotEmpty ? ' · ${node.hostname}' : ''}',
-              style: secondaryStyle,
-            ),
-            if (node.virtualIpv4 != null) ...[
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Divider(height: 1),
               ),
-              Text(l10n.easyTierLocalIpv4, style: secondaryStyle),
-              const SizedBox(height: 4),
-              SelectableText(
-                node.virtualIpv4!,
-                style: AppTextStyle.title3.of(context).copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              Expanded(
+                child: TailnetScene(
+                  phase: TailnetPhase.connected,
+                  ring: context.raisedSurfaceLevel.colorOf(colorScheme),
+                  flowing: node.p2pCount > 0,
                 ),
               ),
             ],
-            if (node.state == 'running') ...[
-              const SizedBox(height: 12),
-              _buildP2pSummaryRow(context),
-            ],
-            if (node.error != null) ...[
-              const SizedBox(height: 10),
-              SelectableText(
-                node.error!,
-                style: AppTextStyle.subheadline
-                    .of(context)
-                    .copyWith(color: scheme.error),
+          ),
+          Row(
+            spacing: gap,
+            children: [
+              Expanded(
+                child: FigureCard(
+                  dot: colorScheme.successFill,
+                  label: 'P2P 直连',
+                  figure: '${node.p2pCount}',
+                ),
+              ),
+              Expanded(
+                child: FigureCard(
+                  dot: node.relayCount > 0
+                      ? colorScheme.warningFill
+                      : colorScheme.onSurfaceVariant,
+                  label: '中继',
+                  figure: '${node.relayCount}',
+                ),
               ),
             ],
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
+}
 
-  Widget _buildP2pSummaryRow(BuildContext context) {
-    final scheme = context.colorScheme;
-    return Wrap(
-      spacing: 8,
-      runSpacing: 6,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: ShapeDecoration(
-            color: node.p2pCount > 0
-                ? scheme.successContainer
-                : context.raisedSurfaceLevel.colorOf(scheme),
-            shape: AppShape.full,
-          ),
-          child: Text(
-            'P2P 直连 ${node.p2pCount}',
-            style: AppTextStyle.caption1.of(context).copyWith(
-              color: node.p2pCount > 0
-                  ? scheme.onSuccessContainer
-                  : scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: ShapeDecoration(
-            color: node.relayCount > 0
-                ? scheme.warningContainer
-                : context.raisedSurfaceLevel.colorOf(scheme),
-            shape: AppShape.full,
-          ),
-          child: Text(
-            '中继 ${node.relayCount}',
-            style: AppTextStyle.caption1.of(context).copyWith(
-              color: node.relayCount > 0
-                  ? scheme.onWarningContainer
-                  : scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
+class _EasyTierDeviceSection extends StatelessWidget {
+  const _EasyTierDeviceSection({required this.node});
+
+  final EasyTierNodeStatus node;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.appLocalizations;
+    Widget copyRow(String label, String value) => ListItem(
+      title: Text(label),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: infoSectionContentGap,
+        children: [
+          Flexible(child: Text(value, style: context.listValueStyle.toTabular)),
+          const GlyphIcon(AppGlyphs.copy, size: listBadgeGlyphSize),
+        ],
+      ),
+      onTap: () => unawaited(dialogs.copy(value)),
+    );
+    return generateSection(
+      title: l.tailnetThisDevice,
+      items: [
+        if (node.hostname.isNotEmpty) copyRow(l.deviceName, node.hostname),
+        if (node.virtualIpv4 case final ipv4?) copyRow('IPv4', ipv4),
+        copyRow(l.domain, '*.${node.zone}'),
       ],
     );
   }
 }
 
-class _EasyTierPeerCard extends StatelessWidget {
-  final EasyTierPeerStatus peer;
+class _EasyTierPeerItem extends StatelessWidget {
+  const _EasyTierPeerItem({required this.peer});
 
-  const _EasyTierPeerCard({required this.peer});
+  final EasyTierPeerStatus peer;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.appLocalizations;
-    final scheme = context.colorScheme;
-    final delayText = peer.latencyMs != null ? '${peer.latencyMs} ms' : '—';
-    final secondaryStyle = AppTextStyle.subheadline
-        .of(context)
-        .copyWith(color: scheme.onSurfaceVariant);
-    return Card(
-      radius: AppCorner.xl,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: SelectableText(
-                    peer.hostname.isNotEmpty
-                        ? peer.hostname
-                        : (peer.ipv4 ?? l10n.unknown),
-                    style: AppTextStyle.headline.of(context),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(l10n.delay, style: AppTextStyle.caption1.of(context)),
-                    const SizedBox(height: 4),
-                    Text(
-                      delayText,
-                      style: AppTextStyle.headline.of(context).copyWith(
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+    final l = context.appLocalizations;
+    final name = peer.hostname.isNotEmpty
+        ? peer.hostname
+        : (peer.ipv4 ?? l.unknown);
+    final protos = peer.protocols.map((p) => p.toUpperCase()).join('/');
+    final address = peer.ipv4 ?? l.easyTierPeerNoIpv4;
+    final subtitle = protos.isNotEmpty ? '$address · $protos' : address;
+    final badge = peer.latencyMs != null
+        ? '${peer.latencyMs} ms'
+        : peer.isDirect
+        ? 'P2P'
+        : peer.cost > 0
+        ? 'cost=${peer.cost}'
+        : '中继';
+    return ListItem(
+      leading: const GlyphIcon(AppGlyphs.computer),
+      title: Text(name),
+      subtitle: Text(subtitle),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: infoSectionContentGap,
+        children: [
+          Flexible(
+            child: RecordLabel(
+              label: badge,
+              tone: peer.isDirect ? RecordTone.success : RecordTone.warning,
             ),
-            const SizedBox(height: 4),
-            SelectableText(
-              peer.ipv4 ?? l10n.easyTierPeerNoIpv4,
-              style: secondaryStyle.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            const SizedBox(height: 12),
-            _buildBadgesRow(context),
-            if (peer.proxyCidrs.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text(
-                l10n.easyTierCidrs,
-                style: AppTextStyle.caption1
-                    .of(context)
-                    .copyWith(color: scheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 4),
-              SelectableText(
-                peer.proxyCidrs.join(' · '),
-                style: AppTextStyle.caption1.of(context).copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          ],
+          ),
+          const GlyphIcon(AppGlyphs.chevronForward),
+        ],
+      ),
+      onTap: () => unawaited(
+        showNestedSheet<void>(
+          context,
+          builder: (_) => _EasyTierPeerSheet(peer: peer),
         ),
       ),
     );
   }
+}
 
-  Widget _buildBadgesRow(BuildContext context) {
-    final scheme = context.colorScheme;
-    final direct = peer.isDirect;
-    return Wrap(
-      spacing: 8,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: ShapeDecoration(
-            color: direct ? scheme.successContainer : scheme.warningContainer,
-            shape: AppShape.full,
-          ),
-          child: Text(
-            direct
-                ? 'P2P 直连'
-                : peer.cost > 0
-                ? '中继 (cost=${peer.cost})'
-                : '中继',
-            style: AppTextStyle.caption1.of(context).copyWith(
-              color: direct
-                  ? scheme.onSuccessContainer
-                  : scheme.onWarningContainer,
+class _EasyTierPeerSheet extends StatelessWidget {
+  const _EasyTierPeerSheet({required this.peer});
+
+  final EasyTierPeerStatus peer;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.appLocalizations;
+    final name = peer.hostname.isNotEmpty
+        ? peer.hostname
+        : (peer.ipv4 ?? l.unknown);
+    final modeText = peer.isDirect
+        ? 'P2P 直连'
+        : peer.cost > 0
+        ? '中继 (cost=${peer.cost})'
+        : '中继';
+    final protos = peer.protocols.map((p) => p.toUpperCase()).join(' / ');
+    return DetailSheet(
+      title: name,
+      child: Builder(
+        builder: (context) => SectionsView(
+          children: [
+            generateSection(
+              last: true,
+              items: [
+                DetailRow.text(title: l.deviceName, value: name, copyable: true),
+                DetailRow.text(
+                  title: l.address,
+                  value: peer.ipv4 ?? l.easyTierPeerNoIpv4,
+                  copyable: peer.ipv4 != null,
+                ),
+                DetailRow.text(title: '连接方式', value: modeText),
+                if (protos.isNotEmpty)
+                  DetailRow.text(title: '隧道协议', value: protos),
+                if (peer.latencyMs != null)
+                  DetailRow.text(title: l.delay, value: '${peer.latencyMs} ms'),
+                if (peer.proxyCidrs.isNotEmpty)
+                  DetailRow.stacked(
+                    title: l.subnetRoutes,
+                    value: peer.proxyCidrs.join('\n'),
+                    copyable: true,
+                  ),
+              ],
             ),
-          ),
+          ],
         ),
-        for (final proto in peer.protocols)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: ShapeDecoration(
-              color: context.raisedSurfaceLevel.colorOf(scheme),
-              shape: AppShape.all(6),
-            ),
-            child: Text(
-              proto.toUpperCase(),
-              style: AppTextStyle.caption1
-                  .of(context)
-                  .copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ),
-      ],
+      ),
     );
   }
 }

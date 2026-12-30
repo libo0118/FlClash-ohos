@@ -479,7 +479,8 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
     try {
       final log = Log.fromJson(payload);
       ref.read(logsProvider.notifier).add(log);
-      if (log.logLevel == LogLevel.error) {
+      if (log.logLevel == LogLevel.error &&
+          !shouldSuppressCoreErrorBanner(log.payload)) {
         throttler.call(
           FunctionTag.coreErrorNotifier,
           () => dialogs.showBanner(log.payload, level: BannerLevel.error),
@@ -496,7 +497,8 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
     ref.read(logsProvider.notifier).update((state) => state.appendAll(logs));
     for (final (index, log) in logs.indexed) {
       if (log.logLevel == LogLevel.error &&
-          entries[index].time >= _shownSince) {
+          entries[index].time >= _shownSince &&
+          !shouldSuppressCoreErrorBanner(log.payload)) {
         throttler.call(
           FunctionTag.coreErrorNotifier,
           () => dialogs.showBanner(log.payload, level: BannerLevel.error),
@@ -579,3 +581,9 @@ List<(int, String)>? _enabledTexts(
 ) => modules.value
     ?.map((entry) => (entry.module.id, entry.details.source))
     .toList();
+
+/// Suppresses global error banners for non-fatal EasyTier probe/hole-punch
+/// logs; the full line still lands in `logsProvider`, and real startup
+/// failures surface via `easytier.status` (`node.error`).
+bool shouldSuppressCoreErrorBanner(String payload) =>
+    payload.trimLeft().startsWith('[EasyTier]');

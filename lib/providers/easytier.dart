@@ -52,12 +52,14 @@ final easyTierStatusProvider =
 class EasyTierStatus extends Notifier<EasyTierMonitorState> {
   static const _followUpDelays = [
     Duration(milliseconds: 1500),
-    Duration(milliseconds: 2500),
-    Duration(milliseconds: 3500),
+    Duration(milliseconds: 3000),
+    Duration(milliseconds: 5000),
+    Duration(milliseconds: 7000),
   ];
 
   int _foregroundWatchers = 0;
   int _followUpAttempt = 0;
+  bool _activateFollowUp = false;
   Timer? _followUpTimer;
   Future<void>? _inFlight;
 
@@ -88,6 +90,7 @@ class EasyTierStatus extends Notifier<EasyTierMonitorState> {
     _followUpTimer?.cancel();
     _followUpTimer = null;
     _followUpAttempt = 0;
+    _activateFollowUp = false;
   }
 
   Future<void> refresh({bool activate = false}) {
@@ -141,13 +144,25 @@ class EasyTierStatus extends Notifier<EasyTierMonitorState> {
     EasyTierStatusSnapshot snapshot, {
     required bool initiatedByActivate,
   }) {
-    final anyStarting = snapshot.nodes.any((node) => node.state == 'starting');
-    if (!anyStarting || _foregroundWatchers <= 0) {
+    if (_foregroundWatchers <= 0) {
       _cancelFollowUp();
       return;
     }
     if (initiatedByActivate) {
       _followUpAttempt = 0;
+      _activateFollowUp = true;
+    }
+    final anyStarting = snapshot.nodes.any((node) => node.state == 'starting');
+    final needsP2pConvergence =
+        _activateFollowUp &&
+        snapshot.nodes.any(
+          (node) =>
+              node.state == 'running' &&
+              (node.relayCount > 0 || node.peers.isEmpty),
+        );
+    if (!anyStarting && !needsP2pConvergence) {
+      _cancelFollowUp();
+      return;
     }
     if (_followUpAttempt >= _followUpDelays.length) {
       _cancelFollowUp();

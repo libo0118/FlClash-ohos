@@ -195,7 +195,6 @@ class OhosAccessControlBar extends StatelessWidget {
     super.key,
     required this.accessControl,
     required this.topPadding,
-    required this.onToggleEnable,
     required this.onModeChanged,
     required this.onPickFromSystem,
     required this.onManualEdit,
@@ -203,7 +202,6 @@ class OhosAccessControlBar extends StatelessWidget {
 
   final AccessControlProps accessControl;
   final double topPadding;
-  final ValueChanged<bool> onToggleEnable;
   final ValueChanged<AccessControlMode> onModeChanged;
   final VoidCallback onPickFromSystem;
   final VoidCallback onManualEdit;
@@ -229,27 +227,26 @@ class OhosAccessControlBar extends StatelessWidget {
                 spacing: 8,
                 children: [
                   Expanded(
-                    child: TonalButton(
-                      size: TonalButtonSize.compact,
+                    child: _OhosModeChip(
                       label: l10n.whitelistMode,
-                      onPressed: isWhitelist
-                          ? null
-                          : () => onModeChanged(AccessControlMode.acceptSelected),
+                      selected: isWhitelist,
+                      onPressed: () {
+                        if (!isWhitelist) {
+                          onModeChanged(AccessControlMode.acceptSelected);
+                        }
+                      },
                     ),
                   ),
                   Expanded(
-                    child: TonalButton(
-                      size: TonalButtonSize.compact,
+                    child: _OhosModeChip(
                       label: l10n.blacklistMode,
-                      onPressed: !isWhitelist
-                          ? null
-                          : () => onModeChanged(AccessControlMode.rejectSelected),
+                      selected: !isWhitelist,
+                      onPressed: () {
+                        if (isWhitelist) {
+                          onModeChanged(AccessControlMode.rejectSelected);
+                        }
+                      },
                     ),
-                  ),
-                  TonalButton(
-                    size: TonalButtonSize.compact,
-                    label: accessControl.enable ? l10n.turnOff : l10n.turnOn,
-                    onPressed: () => onToggleEnable(!accessControl.enable),
                   ),
                 ],
               ),
@@ -257,16 +254,14 @@ class OhosAccessControlBar extends StatelessWidget {
                 spacing: 8,
                 children: [
                   Expanded(
-                    child: TonalButton(
-                      size: TonalButtonSize.compact,
+                    child: _OhosActionChip(
                       glyph: AppGlyphs.appsList,
                       label: l10n.pickAppsFromSystem,
                       onPressed: onPickFromSystem,
                     ),
                   ),
                   Expanded(
-                    child: TonalButton(
-                      size: TonalButtonSize.compact,
+                    child: _OhosActionChip(
                       glyph: AppGlyphs.edit,
                       label: l10n.manualEditPackages,
                       onPressed: onManualEdit,
@@ -276,6 +271,121 @@ class OhosAccessControlBar extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OhosModeChip extends StatelessWidget {
+  const _OhosModeChip({
+    required this.label,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = context.colorScheme;
+    return PressSurface(
+      fill: selected
+          ? colorScheme.primaryContainer
+          : colorScheme.surfaceContainerHigh,
+      foreground: selected
+          ? colorScheme.onPrimaryContainer
+          : colorScheme.onSurfaceVariant,
+      shape: AppShape.all(10),
+      selected: selected,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      onPressed: onPressed,
+      child: Center(
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppTextStyle.footnote.of(context, emphasized: selected),
+        ),
+      ),
+    );
+  }
+}
+
+class _OhosActionChip extends StatelessWidget {
+  const _OhosActionChip({
+    required this.glyph,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final Glyph glyph;
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = context.colorScheme;
+    return PressSurface(
+      fill: colorScheme.surfaceContainerHigh,
+      foreground: colorScheme.onSurface,
+      shape: AppShape.all(10),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      onPressed: onPressed,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        spacing: 6,
+        children: [
+          GlyphIcon(glyph, size: 16),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyle.footnote.of(context, emphasized: true),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class OhosPackageLeading extends StatelessWidget {
+  const OhosPackageLeading({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = context.colorScheme;
+    final trimmed = label.trim();
+    final initial = trimmed.isNotEmpty
+        ? String.fromCharCode(trimmed.runes.first).toUpperCase()
+        : '';
+    return SizedBox.square(
+      dimension: 40,
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: colorScheme.primaryContainer,
+          shape: AppShape.all(10),
+        ),
+        child: Center(
+          child: initial.isNotEmpty
+              ? Text(
+                  initial,
+                  maxLines: 1,
+                  style: AppTextStyle.headline
+                      .of(context, emphasized: true)
+                      .copyWith(color: colorScheme.onPrimaryContainer),
+                )
+              : GlyphIcon(
+                  AppGlyphs.appsList,
+                  size: 20,
+                  color: colorScheme.onPrimaryContainer,
+                ),
         ),
       ),
     );

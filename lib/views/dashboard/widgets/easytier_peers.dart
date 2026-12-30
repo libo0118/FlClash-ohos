@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/dashboard/layout.dart';
@@ -182,29 +183,12 @@ class EasyTierStatusCard extends StatelessWidget {
     final scheme = context.colorScheme;
     if (node != null && node.state == 'running') {
       final hasP2p = node.p2pCount > 0;
-      return Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: ShapeDecoration(
-              color: hasP2p
-                  ? scheme.successContainer
-                  : scheme.warningContainer,
-              shape: AppShape.full,
-            ),
-            child: Text(
-              'P2P 直连 ${node.p2pCount} · 中继 ${node.relayCount}',
-              style: AppTextStyle.caption1.of(context).copyWith(
-                color: hasP2p
-                    ? scheme.onSuccessContainer
-                    : scheme.onWarningContainer,
-              ),
-            ),
-          ),
-        ],
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: RecordLabel(
+          label: 'P2P 直连 ${node.p2pCount} · 中继 ${node.relayCount}',
+          tone: hasP2p ? RecordTone.success : RecordTone.warning,
+        ),
       );
     }
     final isError = node?.state == 'failed' || monitor.rpcError != null;

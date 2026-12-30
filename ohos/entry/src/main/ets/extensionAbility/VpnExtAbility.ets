@@ -118,13 +118,6 @@ function parseIpv4ToUint32(ip: string): number | null {
   return value
 }
 
-function isIpInSubnet(ip: number, subnetIp: number, prefixLength: number): boolean {
-  if (prefixLength <= 0) return true
-  if (prefixLength >= 32) return ip === subnetIp
-  const mask = (0xffffffff << (32 - prefixLength)) >>> 0
-  return ((ip & mask) >>> 0) === ((subnetIp & mask) >>> 0)
-}
-
 function parseAnchorHostPort(raw: string): ParsedAnchor | null {
   if (typeof raw !== 'string') return null
   let text = raw.trim()
@@ -183,7 +176,7 @@ export function matchAnchorsForSnapshot(
   anchors: string[],
   snapshot: PhysicalNetworkSnapshot,
 ): string[] {
-  if (!snapshot.isWifiOrEthernet || anchors.length === 0) {
+  if (!snapshot.isWifiOrEthernet || anchors.length === 0 || snapshot.gateways.length === 0) {
     return []
   }
   const matched: string[] = []
@@ -191,19 +184,7 @@ export function matchAnchorsForSnapshot(
   for (const raw of anchors) {
     const parsed = parseAnchorHostPort(raw)
     if (parsed === null || seen.has(parsed.normalized)) continue
-    const anchorIp = parseIpv4ToUint32(parsed.host)
-    if (anchorIp === null) continue
-    let hit = snapshot.gateways.includes(parsed.host)
-    if (!hit) {
-      for (const local of snapshot.ipv4Addresses) {
-        const localIp = parseIpv4ToUint32(local.address)
-        if (localIp !== null && isIpInSubnet(anchorIp, localIp, local.prefixLength)) {
-          hit = true
-          break
-        }
-      }
-    }
-    if (hit) {
+    if (snapshot.gateways.includes(parsed.host)) {
       seen.add(parsed.normalized)
       matched.push(parsed.normalized)
     }

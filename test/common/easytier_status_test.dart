@@ -1,4 +1,5 @@
 import 'package:fl_clash/core/api/dto.dart';
+import 'package:fl_clash/manager/core_manager.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -175,6 +176,26 @@ void main() {
       );
       expect(options.effective.easyTierEnabled, isTrue);
       expect(options.toJson()['easyTierEnabled'], isTrue);
+    });
+  });
+
+  group('shouldSuppressCoreErrorBanner', () {
+    test('suppresses EasyTier timeout and warning logs', () {
+      expect(
+        shouldSuppressCoreErrorBanner(
+          '[EasyTier] failed to connect with socket e=timeout',
+        ),
+        isTrue,
+      );
+      expect(
+        shouldSuppressCoreErrorBanner('  [EasyTier] some warning'),
+        isTrue,
+      );
+    });
+
+    test('keeps non-EasyTier errors and empty payloads unsuppressed', () {
+      expect(shouldSuppressCoreErrorBanner('tun start failed'), isFalse);
+      expect(shouldSuppressCoreErrorBanner(''), isFalse);
     });
   });
 }
