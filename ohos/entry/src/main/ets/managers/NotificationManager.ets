@@ -134,21 +134,26 @@ export default class NotificationManager {
       requestCode: 0,
       actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG],
     }
-    return wantAgent.getWantAgent(wantAgentInfo).then((wantAgentObj: WantAgent) => {
-      if (!this.desiredActive || this.startEpoch !== epoch) return
+    return wantAgent.getWantAgent(wantAgentInfo).then((wantAgentObj: WantAgent): Promise<void> => {
+      if (!this.desiredActive || this.startEpoch !== epoch) {
+        return Promise.resolve()
+      }
       this.registerCancelListener()
       return backgroundTaskManager.startBackgroundRunning(
         this.context,
         backgroundTaskManager.BackgroundMode.TASK_KEEPING,
         wantAgentObj,
-      ).then(() => {
+      ).then((): Promise<void> => {
         if (!this.desiredActive) {
           this.unregisterCancelListener()
           return backgroundTaskManager.stopBackgroundRunning(this.context).catch(() => {})
         }
-        if (this.startEpoch !== epoch) return
+        if (this.startEpoch !== epoch) {
+          return Promise.resolve()
+        }
         this.running = true
         this.retryAttempt = 0
+        return Promise.resolve()
       })
     }).catch(() => {
       this.running = false
