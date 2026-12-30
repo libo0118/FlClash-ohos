@@ -1,5 +1,7 @@
 import { connection } from "@kit.NetworkKit"
 
+const NETWORK_REFRESH_DEBOUNCE_MS = 200
+
 export interface PhysicalIpv4Address {
   address: string
   prefixLength: number
@@ -47,6 +49,7 @@ export default class NetworkManager {
   private subscribed: boolean = false
   private callback: NetworkUpdateCallback | undefined
   private refreshSeq: number = 0
+  private refreshDebounceTimer: number = -1
 
   private isVpnBearer(bearerTypes: connection.NetBearType[]): boolean {
     return bearerTypes.includes(connection.NetBearType.BEARER_VPN)
@@ -313,9 +316,24 @@ export default class NetworkManager {
     return this.cloneSnapshot(this.lastSnapshot)
   }
 
+  private clearRefreshDebounce(): void {
+    if (this.refreshDebounceTimer !== -1) {
+      clearTimeout(this.refreshDebounceTimer)
+      this.refreshDebounceTimer = -1
+    }
+  }
+
+  private scheduleRefresh(): void {
+    this.clearRefreshDebounce()
+    this.refreshDebounceTimer = setTimeout(() => {
+      this.refreshDebounceTimer = -1
+      this.refresh(false).catch(() => {})
+    }, NETWORK_REFRESH_DEBOUNCE_MS)
+  }
+
   private bindEvents(netConn: connection.NetConnection): void {
     const trigger = (): void => {
-      this.refresh(false).catch(() => {})
+      this.scheduleRefresh()
     }
     netConn.on("netAvailable", (_netHandle: connection.NetHandle) => {
       trigger()
@@ -388,7 +406,8 @@ export default class NetworkManager {
       this.physicalConnection = undefined
     }
 
-    // Also register default net listener as a fallback on ROMs that restrict NetSpecifier.
+    // Also register default net listener in parallel so WLAN+ route switches without
+    // netLost still trigger the shared 200ms debounced refresh.
     try {
       const defConn = connection.createNetConnection()
       this.bindEvents(defConn)
@@ -403,6 +422,7 @@ export default class NetworkManager {
   }
 
   async unsubscribe(): Promise<void> {
+    this.clearRefreshDebounce()
     this.callback = undefined
     this.subscribed = false
     ++this.refreshSeq

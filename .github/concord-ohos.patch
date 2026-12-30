@@ -22,6 +22,31 @@ index eaf642d..62db9d1 100644
 +        println!("cargo:rustc-cdylib-link-arg=-Wl,--exclude-libs,ALL");
      }
  }
+diff --git a/bins/ohos/src/abi.rs b/bins/ohos/src/abi.rs
+index 0005fde..9100d36 100644
+--- a/bins/ohos/src/abi.rs
++++ b/bins/ohos/src/abi.rs
+@@ -1,4 +1,5 @@
+ use std::io;
++use std::num::NonZeroUsize;
+ use std::panic::{AssertUnwindSafe, catch_unwind};
+ use std::sync::Arc;
+ 
+@@ -17,10 +18,13 @@ struct Core {
+ 
+ impl Core {
+     fn new() -> io::Result<Self> {
++        let workers = NonZeroUsize::new(
++            std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4)),
++        );
+         let options = EmbedOptions {
+             host: HostProfile::ohos(),
+             capabilities: CAPABILITIES,
+-            workers: None,
++            workers,
+         };
+         let (embedded, platform) =
+             concord_embed::Core::new(options, None, OhosPlatform::new, |_, _| {})?;
 diff --git a/bins/ohos/src/platform.rs b/bins/ohos/src/platform.rs
 index e68cf31..6d50715 100644
 --- a/bins/ohos/src/platform.rs
@@ -431,6 +456,96 @@ index ca6c3b1..373b664 100644
      pub async fn select(
          self: &Arc<Self>,
          group: &str,
+diff --git a/crates/engine/src/host.rs b/crates/engine/src/host.rs
+index b26edce..2afee3d 100644
+--- a/crates/engine/src/host.rs
++++ b/crates/engine/src/host.rs
+@@ -73,6 +73,16 @@ const IOS_DNS_CACHE_ENTRIES: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
+ const IOS_STREAM_WINDOW: NonZeroU32 = NonZeroU32::new(1 << 20).unwrap();
+ const IOS_CONNECTION_WINDOW: NonZeroU32 = NonZeroU32::new(4 << 20).unwrap();
+ 
++const OHOS_TCP_FLOWS: NonZeroUsize = NonZeroUsize::new(2048).unwrap();
++const OHOS_UDP_FLOWS: NonZeroUsize = NonZeroUsize::new(4096).unwrap();
++const OHOS_TCP_RECEIVE_BUFFER: NonZeroU32 = NonZeroU32::new(512 << 10).unwrap();
++const OHOS_TCP_SEND_BUFFER: NonZeroU32 = NonZeroU32::new(1 << 20).unwrap();
++const OHOS_POOL_CHUNKS: usize = 16;
++const OHOS_DNS_CACHE_ENTRIES: NonZeroUsize = NonZeroUsize::new(2048).unwrap();
++const OHOS_UDP_SOCKET_BUFFER: NonZeroUsize = NonZeroUsize::new(2 << 20).unwrap();
++const OHOS_STREAM_WINDOW: NonZeroU32 = NonZeroU32::new(2 << 20).unwrap();
++const OHOS_CONNECTION_WINDOW: NonZeroU32 = NonZeroU32::new(8 << 20).unwrap();
++
+ const LOG_CAPACITY: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
+ const DNS_CAPACITY: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
+ const EVENT_CAPACITY: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
+@@ -143,10 +153,28 @@ impl HostProfile {
+         }
+     }
+ 
+-    /// The core inside a HarmonyOS app's VPN extension process.
++    /// The core inside a HarmonyOS app's VPN extension process: bounded mobile budgets that keep
++    /// gigabit throughput while curbing idle RSS and low-memory kills without running a polling OOM
++    /// watchdog (HarmonyOS reports pressure via `onMemoryLevel`).
+     pub fn ohos() -> Self {
++        let (stream, connection) = (OHOS_STREAM_WINDOW, OHOS_CONNECTION_WINDOW);
+         HostProfile {
+             platform: Platform::Ohos,
++            resources: ResourceProfile {
++                tcp_flows: Some(OHOS_TCP_FLOWS),
++                udp_flows: Some(OHOS_UDP_FLOWS),
++                tcp_buffers: Some(TcpBufferCeilings {
++                    receive: OHOS_TCP_RECEIVE_BUFFER,
++                    send: OHOS_TCP_SEND_BUFFER,
++                }),
++                pool_chunks: Some(OHOS_POOL_CHUNKS),
++                dns_cache_entries: Some(OHOS_DNS_CACHE_ENTRIES),
++                udp_socket_buffer: Some(OHOS_UDP_SOCKET_BUFFER),
++                quic_windows: Some(QuicWindowLimit { stream, connection }),
++                naive_h2_windows: H2WindowLimit::new(stream.get(), connection.get()),
++                h2_windows: H2WindowLimit::new(stream.get(), connection.get()),
++                ..ResourceProfile::default()
++            },
+             ..Self::android()
+         }
+     }
+@@ -295,4 +323,38 @@ mod tests {
+         let off = HostProfile::ios().mitm_section(section);
+         assert!(!off.enable);
+     }
++
++    #[test]
++    fn the_ohos_profile_sets_mobile_resource_ceilings_without_watchdog() {
++        let ohos = HostProfile::ohos();
++        assert_eq!(ohos.platform, Platform::Ohos);
++        assert_eq!(ohos.tun, TunOwner::Host);
++        assert!(ohos.mitm);
++        let r = &ohos.resources;
++        assert_eq!(r.tcp_flows, Some(OHOS_TCP_FLOWS));
++        assert_eq!(r.udp_flows, Some(OHOS_UDP_FLOWS));
++        assert_eq!(
++            r.tcp_buffers,
++            Some(TcpBufferCeilings {
++                receive: OHOS_TCP_RECEIVE_BUFFER,
++                send: OHOS_TCP_SEND_BUFFER,
++            })
++        );
++        assert_eq!(r.pool_chunks, Some(OHOS_POOL_CHUNKS));
++        assert_eq!(r.dns_cache_entries, Some(OHOS_DNS_CACHE_ENTRIES));
++        assert_eq!(r.udp_socket_buffer, Some(OHOS_UDP_SOCKET_BUFFER));
++        assert_eq!(
++            r.quic_windows,
++            Some(QuicWindowLimit {
++                stream: OHOS_STREAM_WINDOW,
++                connection: OHOS_CONNECTION_WINDOW,
++            })
++        );
++        assert_eq!(
++            r.naive_h2_windows,
++            H2WindowLimit::new(OHOS_STREAM_WINDOW.get(), OHOS_CONNECTION_WINDOW.get())
++        );
++        assert_eq!(r.h2_windows, r.naive_h2_windows);
++        assert!(r.memory.is_none());
++    }
+ }
 diff --git a/crates/engine/src/probe/outbound_ip.rs b/crates/engine/src/probe/outbound_ip.rs
 index 3d6df24..cd3841e 100644
 --- a/crates/engine/src/probe/outbound_ip.rs
@@ -515,6 +630,19 @@ index 946b9b9..1642516 100644
          };
          let events = &self.shared.events;
          let event = events.enabled().then(|| {
+diff --git a/crates/platform/src/sockopt.rs b/crates/platform/src/sockopt.rs
+index 79cd2ca..0b16d54 100644
+--- a/crates/platform/src/sockopt.rs
++++ b/crates/platform/src/sockopt.rs
+@@ -76,7 +76,7 @@ pub fn send_space<T: ?Sized>(_stream: &T) -> Option<usize> {
+ 
+ /// Whether TCP keep-alive may be turned on; mihomo keeps it off on Android whatever the profile
+ /// says (`component/keepalive/tcp_keepalive.go::SetDisableKeepAlive`).
+-pub const KEEP_ALIVE: bool = !cfg!(target_os = "android");
++pub const KEEP_ALIVE: bool = !cfg!(any(target_os = "android", target_env = "ohos"));
+ 
+ /// The keep-alive idle time and probe interval where the profile gives none or zero: sing-box's,
+ /// not the 15 s mihomo takes from Go.
 diff --git a/crates/proto/src/registry.rs b/crates/proto/src/registry.rs
 index b3bd326..10a1415 100644
 --- a/crates/proto/src/registry.rs
@@ -1355,6 +1483,251 @@ index 94ec4ae..bac0e1d 100644
              if let Some(resolver) = outside_mesh {
                  own.resolver = resolver.clone();
              }
+diff --git a/crates/proxy/src/hysteria2/mod.rs b/crates/proxy/src/hysteria2/mod.rs
+index f0f7dcc..93fc400 100644
+--- a/crates/proxy/src/hysteria2/mod.rs
++++ b/crates/proxy/src/hysteria2/mod.rs
+@@ -34,6 +34,7 @@ use crate::util::{parse_bps, parse_ports};
+ const DATAGRAM_FRAME: u64 = 16_383;
+ pub(crate) const DEFAULT_STREAM_WINDOW: u64 = 8 * 1024 * 1024;
+ pub(crate) const DEFAULT_CONN_WINDOW: u64 = DEFAULT_STREAM_WINDOW * 5 / 2;
++#[cfg(not(target_env = "ohos"))]
+ const KEEP_ALIVE: Duration = Duration::from_secs(10);
+ pub(crate) const DEFAULT_UDP_MTU: usize = 1200 - 3;
+ const MIN_HOP: u64 = 5;
+@@ -308,12 +309,16 @@ pub(crate) fn transport(
+         #[cfg(feature = "server")]
+         Side::Server => (false, Some(concord_quic::SERVER_STREAMS)),
+     };
++    #[cfg(target_env = "ohos")]
++    let keep_alive = None;
++    #[cfg(not(target_env = "ohos"))]
++    let keep_alive = Some(KEEP_ALIVE);
+     Transport {
+         stream_window,
+         conn_window,
+         peer_bounded_send,
+         idle: MAX_IDLE,
+-        keep_alive: Some(KEEP_ALIVE),
++        keep_alive,
+         datagram_frame: DATAGRAM_FRAME,
+         streams,
+         mtu_discovery: true,
+diff --git a/crates/tun/src/options.rs b/crates/tun/src/options.rs
+index 1e27db9..d97f732 100644
+--- a/crates/tun/src/options.rs
++++ b/crates/tun/src/options.rs
+@@ -174,6 +174,9 @@ pub struct TunOptions {
+     pub wintun_path: Option<PathBuf>,
+ }
+ 
++#[cfg(target_env = "ohos")]
++pub(crate) const UDP_TIMEOUT: Duration = Duration::from_secs(60);
++#[cfg(not(target_env = "ohos"))]
+ pub(crate) const UDP_TIMEOUT: Duration = Duration::from_secs(300);
+ 
+ pub(crate) const UDP_FLOWS: usize = 16_384;
+diff --git a/crates/tun/src/stack/driver.rs b/crates/tun/src/stack/driver.rs
+index 465d5eb..790960f 100644
+--- a/crates/tun/src/stack/driver.rs
++++ b/crates/tun/src/stack/driver.rs
+@@ -270,8 +270,8 @@ struct Driver<D: Device> {
+     /// `recvmsg_x` walks every slot it is handed, so the batch follows what the device delivers.
+     rx_batch: usize,
+     options: StackOptions,
+-    sleep: Pin<Box<Sleep>>,
+-    next_sweep: u64,
++    sleep: Option<Pin<Box<Sleep>>>,
++    next_sweep: Option<u64>,
+     queue: QueueRole,
+     tcp_reported: usize,
+     udp_reported: usize,
+@@ -312,6 +312,7 @@ impl<D: Device> Driver<D> {
+         }
+         let mut replies = ReplySources::new(Arc::clone(&pool), mtu, Arc::clone(&stats));
+         replies.watch_with(dev.socket_watcher());
++        let next_sweep = matches!(queue, QueueRole::Multi { .. }).then_some(SWEEP_INTERVAL);
+         Driver {
+             dev,
+             tcp,
+@@ -338,8 +339,8 @@ impl<D: Device> Driver<D> {
+             read_retry: READ_RETRY_INITIAL,
+             rx_batch: device_batch.min(RX_BATCH_START),
+             options: StackOptions { mtu, ..options },
+-            sleep: Box::pin(tokio::time::sleep(Duration::ZERO)),
+-            next_sweep: SWEEP_INTERVAL,
++            sleep: None,
++            next_sweep,
+             queue,
+             tcp_reported: 0,
+             udp_reported: 0,
+@@ -389,18 +390,29 @@ impl<D: Device> Driver<D> {
+         }
+         let now = self.tcp.now();
+         self.fragments.expire(now);
+-        if now >= self.next_sweep {
+-            let now_i = i64::try_from(now).unwrap_or(i64::MAX);
+-            self.udp.sweep(now_i);
+-            report(
+-                &self.pool.stats.udp_sessions,
+-                &mut self.udp_reported,
+-                self.udp.len(),
+-            );
+-            if let QueueRole::Multi { index, queues } = &self.queue {
+-                queues.retain(*index, |(local, remote)| self.tcp.owns(*local, *remote));
++        let needs_sweep = matches!(self.queue, QueueRole::Multi { .. }) || self.udp.len() > 0;
++        if !needs_sweep {
++            self.next_sweep = None;
++        } else {
++            let due = *self.next_sweep.get_or_insert(now + SWEEP_INTERVAL);
++            if now >= due {
++                let now_i = i64::try_from(now).unwrap_or(i64::MAX);
++                self.udp.sweep(now_i);
++                report(
++                    &self.pool.stats.udp_sessions,
++                    &mut self.udp_reported,
++                    self.udp.len(),
++                );
++                if let QueueRole::Multi { index, queues } = &self.queue {
++                    queues.retain(*index, |(local, remote)| self.tcp.owns(*local, *remote));
++                }
++                self.next_sweep =
++                    if matches!(self.queue, QueueRole::Multi { .. }) || self.udp.len() > 0 {
++                        Some(now + SWEEP_INTERVAL)
++                    } else {
++                        None
++                    };
+             }
+-            self.next_sweep = now + SWEEP_INTERVAL;
+         }
+         report(
+             &self.pool.stats.tcp_active,
+@@ -427,12 +439,24 @@ impl<D: Device> Driver<D> {
+             deadline,
+             self.fragments.next_deadline(),
+             self.blocked_frame.as_ref().map(|frame| frame.deadline),
++            self.next_sweep,
+         ]
+         .into_iter()
+         .flatten()
+-        .fold(self.next_sweep, u64::min);
+-        self.sleep.as_mut().reset(self.tcp.instant_at(next));
+-        if self.sleep.as_mut().poll(cx).is_ready() {
++        .min();
++        let Some(next) = next else {
++            self.sleep = None;
++            return;
++        };
++        let target = self.tcp.instant_at(next);
++        let sleep = match self.sleep.as_mut() {
++            Some(sleep) => {
++                sleep.as_mut().reset(target);
++                sleep
++            }
++            None => self.sleep.insert(Box::pin(tokio::time::sleep_until(target))),
++        };
++        if sleep.as_mut().poll(cx).is_ready() {
+             cx.waker().wake_by_ref();
+         }
+     }
+@@ -691,6 +715,46 @@ mod owner_tests {
+         }
+     }
+ 
++    #[tokio::test(start_paused = true)]
++    async fn single_queue_idle_driver_disarms_sweep_timer_until_udp_activity() {
++        let mut options =
++            StackOptions::new(Tasks::current(Default::default(), Default::default()));
++        options.udp_timeout = Duration::from_secs(1);
++        let mut driver = Driver::new(
++            options,
++            whole(),
++            Silent,
++            Arc::new(Idle),
++            QueueRole::Single,
++        );
++        let mut cx = Context::from_waker(Waker::noop());
++        assert!(driver.poll_run(&mut cx).is_pending());
++        assert!(driver.next_sweep.is_none());
++        assert!(driver.sleep.is_none());
++
++        // Even well past SWEEP_INTERVAL, an idle single-queue driver stays disarmed.
++        tokio::time::advance(Duration::from_micros(SWEEP_INTERVAL * 3)).await;
++        assert!(driver.poll_run(&mut cx).is_pending());
++        assert!(driver.next_sweep.is_none());
++        assert!(driver.sleep.is_none());
++
++        // Inserting a UDP entry arms the sweep timer relative to current `now`.
++        let local = "10.0.0.1:5000".parse().unwrap();
++        let before = driver.tcp.now();
++        driver.udp.reply_for(local);
++        assert!(driver.poll_run(&mut cx).is_pending());
++        assert_eq!(driver.udp.len(), 1);
++        assert_eq!(driver.next_sweep, Some(before + SWEEP_INTERVAL));
++        assert!(driver.sleep.is_some());
++
++        // Once the UDP entry expires and is swept, the timer disarms again.
++        tokio::time::advance(Duration::from_micros(SWEEP_INTERVAL)).await;
++        assert!(driver.poll_run(&mut cx).is_pending());
++        assert_eq!(driver.udp.len(), 0);
++        assert!(driver.next_sweep.is_none());
++        assert!(driver.sleep.is_none());
++    }
++
+     #[tokio::test]
+     async fn a_source_left_without_slots_is_polled_once_the_writes_free_them() {
+         struct Writes(bool);
+diff --git a/crates/tunnel/src/udp/idle.rs b/crates/tunnel/src/udp/idle.rs
+index f7328ee..beb0bff 100644
+--- a/crates/tunnel/src/udp/idle.rs
++++ b/crates/tunnel/src/udp/idle.rs
+@@ -1,5 +1,8 @@
+ use std::time::Duration;
+ 
++#[cfg(target_env = "ohos")]
++pub(super) const UDP_IDLE: Duration = Duration::from_secs(60);
++#[cfg(not(target_env = "ohos"))]
+ pub(super) const UDP_IDLE: Duration = Duration::from_secs(300);
+ pub(super) const QUERY_IDLE: Duration = Duration::from_secs(10);
+ pub(super) const QUIC_IDLE: Duration = Duration::from_secs(30);
+diff --git a/crates/tunnel/src/udp/sweep.rs b/crates/tunnel/src/udp/sweep.rs
+index e1978d8..70fc724 100644
+--- a/crates/tunnel/src/udp/sweep.rs
++++ b/crates/tunnel/src/udp/sweep.rs
+@@ -1,6 +1,10 @@
+ use super::*;
+ 
+-const TICK: Duration = Duration::from_secs(1);
++#[cfg(not(test))]
++const TICK_SECS: u32 = 5;
++#[cfg(test)]
++const TICK_SECS: u32 = 1;
++const TICK: Duration = Duration::from_secs(TICK_SECS as u64);
+ 
+ pub(super) fn start_scanner(inner: &Arc<Inner>) {
+     if inner.nat.scanning.swap(true, Ordering::AcqRel) {
+@@ -13,10 +17,20 @@ pub(super) fn start_scanner(inner: &Arc<Inner>) {
+ /// all while there is no UDP traffic.
+ pub(super) async fn scan(inner: Arc<Inner>) {
+     let nat = &inner.nat;
++    #[cfg(not(test))]
++    let mut tick = {
++        let mut interval = tokio::time::interval_at(Instant::now() + TICK, TICK);
++        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
++        interval
++    };
++    #[cfg(test)]
+     let mut tick = tokio::time::interval(TICK);
+     loop {
+         tick.tick().await;
+-        let now = nat.clock.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
++        let now = nat
++            .clock
++            .fetch_add(TICK_SECS, Ordering::Relaxed)
++            .wrapping_add(TICK_SECS);
+         let idle = |since: &AtomicU32, limit: &AtomicU32| {
+             now.wrapping_sub(since.load(Ordering::Relaxed)) >= limit.load(Ordering::Relaxed)
+         };
 diff --git a/plugins/easytier/build.rs b/plugins/easytier/build.rs
 new file mode 100644
 index 0000000..3e69711

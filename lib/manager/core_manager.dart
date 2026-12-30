@@ -150,13 +150,14 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
   }
 
   /// The Android service takes by its own clock, so the app runs no timer
-  /// there.
+  /// there; OHOS runs the timer only while visible and stops it in background.
   void _syncUsage() {
     final android = !ref.read(separateCoreProvider);
+    final foregroundOnly = android || system.isOhos;
     final on =
         ref.read(coreStatusProvider) == CoreStatus.connected &&
         ref.read(appSettingProvider).trafficStatistics &&
-        (!android || ref.read(appVisibleProvider));
+        (!foregroundOnly || ref.read(appVisibleProvider));
     if (on == _usageOn) {
       return;
     }
@@ -213,7 +214,9 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
     unawaited(_resyncState());
     _feed('engine', api.watchEngineStatus(), _onEngineStatus);
     _openConnections();
-    ref.read(proxiesActionProvider.notifier).openGroupsFeed();
+    if (!system.isOhos || !_away) {
+      ref.read(proxiesActionProvider.notifier).openGroupsFeed();
+    }
     _syncLogFeed();
   }
 
@@ -261,6 +264,15 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
         _feeds[name]?.pause();
       } else {
         _feeds[name]?.resume();
+      }
+    }
+    // Keep `events` and `engine` live for mode/state sync and TUN faults,
+    // and keep `proxies` live on desktop where the tray may list groups.
+    if (system.isOhos) {
+      if (away) {
+        ref.read(proxiesActionProvider.notifier).closeGroupsFeed();
+      } else if (ref.read(coreStatusProvider) == CoreStatus.connected) {
+        ref.read(proxiesActionProvider.notifier).openGroupsFeed();
       }
     }
   }

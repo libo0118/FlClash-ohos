@@ -309,6 +309,49 @@ function testEasyTierIdleSleepAndTcp6Contract() {
   assert.match(viewDart, /updateIdleTimeoutMinutes\s*\(/, 'EasyTier details view must invoke updateIdleTimeoutMinutes()')
 }
 
+function testOhosPowerOptimizationContract() {
+  const vpnSrc = readEts('extensionAbility/VpnExtAbility.ets')
+  assert.match(vpnSrc, /private applyEffectivePressure\s*\(\s*\):\s*void/, 'VpnExtAbility must aggregate pressure via applyEffectivePressure()')
+  const pressureMatch = vpnSrc.match(/^\s{2}private applyEffectivePressure\s*\(\s*\):\s*void\s*\{([\s\S]*?)^\s{2}\}/m)
+  assert.ok(pressureMatch, 'must locate applyEffectivePressure body')
+  assert.match(pressureMatch[1], /Math\.max\s*\(\s*this\.memoryPressure/, 'applyEffectivePressure must take max with memoryPressure')
+  assert.match(pressureMatch[1], /this\.idleSleeping\s*\?\s*2\s*:\s*\(this\.screenOn\s*\?\s*0\s*:\s*1\)/, 'applyEffectivePressure must map Doze=2, screenOff=1, screenOn=0')
+
+  const screenMatch = vpnSrc.match(/^\s{2}handleSetScreenState\s*\(screenOn:\s*boolean\):\s*void\s*\{([\s\S]*?)^\s{2}\}/m)
+  assert.ok(screenMatch, 'must locate handleSetScreenState body')
+  assert.match(screenMatch[1], /applyEffectivePressure\s*\(\s*\)/, 'handleSetScreenState must call applyEffectivePressure()')
+  assert.match(screenMatch[1], /releaseMemory\s*\(\s*\)/, 'screen off must release memory')
+
+  const idleMatch = vpnSrc.match(/^\s{2}private handleIdleChanged\s*\([^)]*\):\s*void\s*\{([\s\S]*?)^\s{2}\}/m)
+  assert.ok(idleMatch, 'must locate handleIdleChanged body')
+  assert.match(idleMatch[1], /applyEffectivePressure\s*\(\s*\)/, 'handleIdleChanged must call applyEffectivePressure()')
+  assert.match(idleMatch[1], /releaseMemory\s*\(\s*\)/, 'Doze must release memory')
+  assert.match(idleMatch[1], /sleepEasyTier\s*\(\s*\)/, 'Doze must sleep EasyTier')
+  assert.match(idleMatch[1], /idlePhysicalSignature/, 'wake from Doze must guard resetNetwork with network signature check')
+  assert.match(idleMatch[1], /networkManager\.refresh\s*\(\s*false\s*\)/, 'wake from Doze must refresh live network snapshot before deciding resetNetwork')
+
+  const diagMatch = vpnSrc.match(/^\s{2}private recordDiagnostic\s*\([^)]*\):\s*void\s*\{([\s\S]*?)^\s{2}\}/m)
+  assert.ok(diagMatch, 'must locate recordDiagnostic body')
+  assert.match(diagMatch[1], /!this\.logsEnabled/, 'recordDiagnostic must honor logsEnabled')
+  assert.match(diagMatch[1], /source\s*!==\s*'AutoDirect'/, 'recordDiagnostic must keep AutoDirect logs visible')
+
+  assert.match(vpnSrc, /networkMonitoringStarted/, 'startNetworkMonitoring must guard duplicate refresh(true)')
+
+  const netSrc = readEts('managers/NetworkManager.ets')
+  assert.match(netSrc, /NETWORK_REFRESH_DEBOUNCE_MS\s*=\s*200\b/, 'NetworkManager must debounce network callbacks by 200ms')
+  assert.match(netSrc, /clearRefreshDebounce\s*\(\s*\)/, 'NetworkManager must clear debounce timer on unsubscribe')
+  assert.ok(
+    !/if\s*\(\s*this\.physicalConnection\s*===\s*undefined\s*\)/.test(netSrc),
+    'NetworkManager must register defaultConnection in parallel with physicalConnection for WLAN+ failover safety',
+  )
+
+  const coreManager = fs.readFileSync(path.join(repoRoot, 'lib/manager/core_manager.dart'), 'utf8')
+  assert.match(coreManager, /final foregroundOnly = android \|\| system\.isOhos;/, 'OHOS usage timer must stop when backgrounded')
+  assert.match(coreManager, /if\s*\(\s*!system\.isOhos\s*\|\|\s*!_away\s*\)/, '_openFeeds must not reopen proxies feed while OHOS app is backgrounded')
+  assert.match(coreManager, /closeGroupsFeed\s*\(\s*\)/, 'OHOS must close proxies feed while backgrounded')
+  assert.match(coreManager, /openGroupsFeed\s*\(\s*\)/, 'OHOS must reopen proxies feed on foreground return')
+}
+
 function testPrismUiPatchScript() {
   const scriptPath = path.join(repoRoot, '.github/patch-prism-ui-ohos.cjs')
   if (!fs.existsSync(scriptPath)) {
@@ -330,6 +373,7 @@ function main() {
     ['VpnExtAbility Concord contract', testVpnExtAbilityConcordContract],
     ['Upstream anchor auto-direct contract', testUpstreamAnchorAutoDirectContract],
     ['EasyTier idle sleep & tcp6 underlay contract', testEasyTierIdleSleepAndTcp6Contract],
+    ['OHOS power optimization contract', testOhosPowerOptimizationContract],
     ['PowerManager & NotificationManager contracts', testPowerAndNotificationContracts],
     ['patch-prism-ui-ohos.cjs --check', testPrismUiPatchScript],
   ]

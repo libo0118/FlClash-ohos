@@ -289,6 +289,11 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   private diagnosticSending: boolean = false
   private eventListenerGeneration: number = 0
   private screenOn: boolean = true
+  private idleSleeping: boolean = false
+  private memoryPressure: number = 0
+  private appliedPressure: number = -1
+  private idlePhysicalSignature: string = ''
+  private networkMonitoringStarted: boolean = false
   private logsEnabled: boolean = false
   private cachedState: State | null = null
 
@@ -330,6 +335,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     ++this.anchorProbeSeq
     this.enqueue(async () => {
       await this.stopVpn()
+      this.networkMonitoringStarted = false
       await this.networkManager?.unsubscribe()
       this.concord.close()
       // concord_listen_stop is irreversible (Slot::Stopped); only invoke on process destroy.
@@ -348,16 +354,30 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     this.diagnosticRemote = undefined
   }
 
+  private applyEffectivePressure(): void {
+    if (!this.coreStarted || this.destroyed) return
+    const next = Math.max(
+      this.memoryPressure,
+      this.idleSleeping ? 2 : (this.screenOn ? 0 : 1),
+    )
+    if (next === this.appliedPressure) return
+    this.appliedPressure = next
+    this.concord.setPressure(next).catch(() => {})
+  }
+
   onMemoryLevel(level: AbilityConstant.MemoryLevel): void {
     if (!this.coreStarted) return
     if (level === AbilityConstant.MemoryLevel.MEMORY_LEVEL_CRITICAL) {
-      this.concord.setPressure(2).catch(() => {})
+      this.memoryPressure = 2
+      this.applyEffectivePressure()
       this.concord.releaseMemory().catch(() => {})
     } else if (level === AbilityConstant.MemoryLevel.MEMORY_LEVEL_LOW) {
-      this.concord.setPressure(1).catch(() => {})
+      this.memoryPressure = 1
+      this.applyEffectivePressure()
       this.concord.releaseMemory().catch(() => {})
     } else {
-      this.concord.setPressure(0).catch(() => {})
+      this.memoryPressure = 0
+      this.applyEffectivePressure()
     }
   }
 
@@ -548,7 +568,8 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   }
 
   private startNetworkMonitoring(): void {
-    if (!this.networkManager) return
+    if (!this.networkManager || this.networkMonitoringStarted) return
+    this.networkMonitoringStarted = true
     this.networkManager.subscribe((snapshot: PhysicalNetworkSnapshot) => {
       if (snapshot.dnsServers.length > 0 || snapshot.interfaceChanged) {
         this.recordDiagnostic(
@@ -566,6 +587,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
         this.scheduleAnchorEvaluation(snapshot, false)
       }
     }).catch((err: Error) => {
+      this.networkMonitoringStarted = false
       this.recordDiagnostic('VPN', 'warning', `订阅物理网络监听失败: ${err?.message ?? err}`)
     })
   }
@@ -676,11 +698,29 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   }
 
   private handleIdleChanged(sleeping: boolean): void {
-    if (!this.coreStarted) return
+    if (this.idleSleeping === sleeping) return
+    this.idleSleeping = sleeping
+    if (!this.coreStarted || this.destroyed) return
     if (sleeping) {
+      this.idlePhysicalSignature = this.networkManager?.getLastSnapshot().signature ?? ''
+      this.applyEffectivePressure()
       this.concord.releaseMemory().catch(() => {})
-    } else if (this.tunStarted) {
-      this.concord.resetNetwork().catch(() => {})
+      this.concord.sleepEasyTier().catch(() => {})
+    } else {
+      const prevSig = this.idlePhysicalSignature
+      this.idlePhysicalSignature = ''
+      this.applyEffectivePressure()
+      if (this.tunStarted) {
+        if (this.networkManager) {
+          this.networkManager.refresh(false).then((snapshot: PhysicalNetworkSnapshot) => {
+            if (this.tunStarted && !this.destroyed && (prevSig.length === 0 || snapshot.signature !== prevSig)) {
+              this.concord.resetNetwork().catch(() => {})
+            }
+          }).catch(() => {})
+        } else {
+          this.concord.resetNetwork().catch(() => {})
+        }
+      }
     }
   }
 
@@ -727,6 +767,9 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   }
 
   private recordDiagnostic(source: string, level: string, message: string): void {
+    if (!this.logsEnabled && level !== 'error' && level !== 'warning' && source !== 'AutoDirect') {
+      return
+    }
     const text = `[${source}] ${message}`.slice(0, 2400)
     const row: DiagnosticLogRow = {
       LogLevel: level,
@@ -807,7 +850,13 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   }
 
   handleSetScreenState(screenOn: boolean): void {
+    if (this.screenOn === screenOn) return
     this.screenOn = screenOn
+    if (!this.coreStarted || this.destroyed) return
+    this.applyEffectivePressure()
+    if (!screenOn) {
+      this.concord.releaseMemory().catch(() => {})
+    }
   }
 
   handleSyncState(raw: string): void {
