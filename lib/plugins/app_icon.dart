@@ -37,6 +37,12 @@ double get hostAppIconBody => system.isMacOS
 /// The empty id is the platform's generic app icon, which also stands in for
 /// an app whose own icon cannot be had.
 abstract class AppIconSource {
+  static final List<WeakReference<AppIconSource>> _instances = [];
+
+  AppIconSource() {
+    _instances.add(WeakReference(this));
+  }
+
   final Map<String, ImageProvider?> _icons = {};
   final Map<String, Future<ImageProvider?>> _iconTasks = {};
   final TaskPool _iconPool = TaskPool(maxConcurrentIconLoads);
@@ -107,11 +113,26 @@ abstract class AppIconSource {
     }
   }
 
+  static void clearMemoryCache() {
+    _instances.removeWhere((ref) {
+      final target = ref.target;
+      if (target == null) {
+        return true;
+      }
+      target._clearMemoryMaps();
+      return false;
+    });
+  }
+
+  void _clearMemoryMaps() {
+    _icons.clear();
+    _ownIcons.clear();
+  }
+
   @visibleForTesting
   void clearPackageIconCache() {
-    _icons.clear();
+    _clearMemoryMaps();
     _iconTasks.clear();
-    _ownIcons.clear();
     _ownIconTasks.clear();
   }
 }

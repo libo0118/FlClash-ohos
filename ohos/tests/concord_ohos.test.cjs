@@ -392,6 +392,14 @@ function testPrismUiPatchScript() {
     stdio: 'pipe',
   })
   assert.ok(output.length >= 0)
+
+  const patchSrc = fs.readFileSync(scriptPath, 'utf8')
+  for (const rel of ['lib/liquid_glass.dart', 'lib/liquid_glass_capture.dart', 'lib/bar_item_presence.dart']) {
+    assert.ok(patchSrc.includes(`'${rel}'`), `patch-prism-ui-ohos.cjs must patch ${rel} to disable offscreen glass blur on OHOS`)
+  }
+  assert.match(patchSrc, /skip liquid_glass FragmentProgram load on OHOS/, 'patch must disable liquid_glass FragmentProgram on OHOS')
+  assert.match(patchSrc, /skip offscreen glass atlas snapshot and contrast bake on OHOS/, 'patch must skip offscreen glass atlas snapshot and contrast bake on OHOS')
+  assert.match(patchSrc, /skip ImageFilter\.blur during bar item transitions on OHOS/, 'patch must skip bar_item_presence ImageFilter.blur on OHOS')
 }
 
 function main() {

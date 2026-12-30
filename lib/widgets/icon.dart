@@ -15,6 +15,10 @@ export 'package:fl_clash/plugins/app_icon.dart'
     show appIconBodies, appIconBodyOf, appIconIdOf, appIconMarginOf;
 
 const _maxCachedIconBytes = 16 << 20;
+const ohosMaxCachedIconBytes = 4 << 20;
+
+int iconCacheLimitBytes({required bool isOhos}) =>
+    isOhos ? ohosMaxCachedIconBytes : _maxCachedIconBytes;
 
 // The decode size is in dp and follows the pixel ratio an image resolves at,
 // so the precache resolves at the view's ratio to share the widget's
@@ -63,10 +67,24 @@ class _IconBytesCache {
   void remove(String key) {
     _bytes -= _entries.remove(key)?.lengthInBytes ?? 0;
   }
+
+  void clear() {
+    _entries.clear();
+    _bytes = 0;
+  }
 }
 
-final _decodedIcons = _IconBytesCache(_maxCachedIconBytes);
-final _remoteIcons = _IconBytesCache(_maxCachedIconBytes);
+final _decodedIcons = _IconBytesCache(
+  iconCacheLimitBytes(isOhos: system.isOhos),
+);
+final _remoteIcons = _IconBytesCache(
+  iconCacheLimitBytes(isOhos: system.isOhos),
+);
+
+void clearCachedIcons() {
+  _decodedIcons.clear();
+  _remoteIcons.clear();
+}
 
 Uint8List? _decodeIcon(String src) {
   if (!src.contains('base64,')) {

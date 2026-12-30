@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:fl_clash/common/system.dart';
 import 'package:flutter/animation.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
@@ -67,13 +68,18 @@ class FlagGlobe {
   final ui.Image _from;
   final ui.Image _to;
 
-  /// Null when the shader or either flag cannot be had.
+  /// Null when the shader or either flag cannot be had, or on OHOS where the
+  /// offscreen shader textures are skipped to keep GPU memory low.
   static Future<FlagGlobe?> load({
     required AssetBundle bundle,
     required String from,
     required String to,
     required int pixels,
+    bool? isOhos,
   }) async {
+    if (isOhos ?? system.isOhos) {
+      return null;
+    }
     final images = <ui.Image>[];
     try {
       final program = await ui.FragmentProgram.fromAsset(

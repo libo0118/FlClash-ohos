@@ -77,6 +77,44 @@ const PATCHED_FILES = [
       },
     ],
   },
+  {
+    path: 'lib/liquid_glass.dart',
+    introducesTargetPlatform: true,
+    edits: [
+      {
+        from: '  static bool of(BuildContext context) => _of(context)?.enabled ?? false;',
+        to: '  static bool of(BuildContext context) =>\n      defaultTargetPlatform != TargetPlatform.ohos &&\n      (_of(context)?.enabled ?? false);',
+        label: 'disable LiquidGlassScope on OHOS',
+      },
+      {
+        from: '    if (_program != null ||\n        _failed ||\n        !ui.ImageFilter.isShaderFilterSupported) {',
+        to: '    if (defaultTargetPlatform == TargetPlatform.ohos ||\n        _program != null ||\n        _failed ||\n        !ui.ImageFilter.isShaderFilterSupported) {',
+        label: 'skip liquid_glass FragmentProgram load on OHOS',
+      },
+    ],
+  },
+  {
+    path: 'lib/liquid_glass_capture.dart',
+    introducesTargetPlatform: true,
+    edits: [
+      {
+        from: '  void _capture() {\n    _pass++;',
+        to: '  void _capture() {\n    if (defaultTargetPlatform == TargetPlatform.ohos) {\n      return;\n    }\n    _pass++;',
+        label: 'skip offscreen glass atlas snapshot and contrast bake on OHOS',
+      },
+    ],
+  },
+  {
+    path: 'lib/bar_item_presence.dart',
+    introducesTargetPlatform: true,
+    edits: [
+      {
+        from: 'Widget _blurAbsent(double shown, Widget child) {\n  final sigma = _absentBlur * clampDouble(1 - shown, 0, 1);',
+        to: 'Widget _blurAbsent(double shown, Widget child) {\n  if (defaultTargetPlatform == TargetPlatform.ohos) {\n    return child;\n  }\n  final sigma = _absentBlur * clampDouble(1 - shown, 0, 1);',
+        label: 'skip ImageFilter.blur during bar item transitions on OHOS',
+      },
+    ],
+  },
 ];
 
 // Audited files referencing TargetPlatform that are already safe on OHOS
@@ -127,9 +165,13 @@ function patchPrismUi({
     ...PATCHED_FILES.map((item) => item.path),
     ...AUDITED_NOOP_FILES,
   ].sort();
+  const requiredBeforePatch = [
+    ...PATCHED_FILES.filter((item) => !item.introducesTargetPlatform).map((item) => item.path),
+    ...AUDITED_NOOP_FILES,
+  ].sort();
 
   const unexpected = found.filter((item) => !known.includes(item));
-  const missing = known.filter((item) => !found.includes(item));
+  const missing = requiredBeforePatch.filter((item) => !found.includes(item));
   if (unexpected.length > 0 || missing.length > 0) {
     throw new Error(
       `prism_ui TargetPlatform inventory drift: unexpected=[${unexpected.join(', ')}] missing=[${missing.join(', ')}]`,
@@ -180,7 +222,7 @@ function patchPrismUi({
 
   const mode = check ? 'checked' : revert ? 'reverted' : 'applied';
   log(
-    `prism_ui OHOS patch ${mode}: ${found.length}/15 TargetPlatform files verified (${PATCHED_FILES.length} patchable, ${AUDITED_NOOP_FILES.length} audited no-op), ${changedFiles} file(s) with ${totalEdits} edit(s), ${alreadyTarget} edit(s) already in target state.`,
+    `prism_ui OHOS patch ${mode}: ${found.length}/${known.length} TargetPlatform files verified (${PATCHED_FILES.length} patchable, ${AUDITED_NOOP_FILES.length} audited no-op), ${changedFiles} file(s) with ${totalEdits} edit(s), ${alreadyTarget} edit(s) already in target state.`,
   );
   return {
     verifiedCount: found.length,

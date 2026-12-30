@@ -4,6 +4,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/system_dns.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/app_icon.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -13,8 +14,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-const ohosImageCacheMaxEntries = 120;
-const ohosImageCacheMaxBytes = 32 << 20;
+const ohosImageCacheMaxEntries = 60;
+const ohosImageCacheMaxBytes = 16 << 20;
 
 void configureOhosImageCache({required bool isOhos, ImageCache? imageCache}) {
   if (!isOhos) {
@@ -25,13 +26,20 @@ void configureOhosImageCache({required bool isOhos, ImageCache? imageCache}) {
   cache.maximumSizeBytes = ohosImageCacheMaxBytes;
 }
 
-void clearOhosImageCache({required bool isOhos, ImageCache? imageCache}) {
+void clearOhosImageCache({
+  required bool isOhos,
+  ImageCache? imageCache,
+  VoidCallback? onClearIcons,
+  VoidCallback? onClearAppIcons,
+}) {
   if (!isOhos) {
     return;
   }
   final cache = imageCache ?? PaintingBinding.instance.imageCache;
   cache.clear();
   cache.clearLiveImages();
+  (onClearIcons ?? clearCachedIcons)();
+  (onClearAppIcons ?? AppIconSource.clearMemoryCache)();
 }
 
 bool shouldClearOhosImageCache(AppLifecycleState state) => switch (state) {

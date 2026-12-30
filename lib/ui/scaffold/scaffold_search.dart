@@ -15,7 +15,12 @@ Rect _lifted(Rect rect, double lift) {
   );
 }
 
+bool get _isOhosSearchPlatform => defaultTargetPlatform.name == 'ohos';
+
 Widget _blurredIn(double opacity, Widget? child) {
+  if (_isOhosSearchPlatform) {
+    return Opacity(opacity: opacity, child: child);
+  }
   final sigma = _searchBlur * (1 - opacity);
   return Opacity(
     opacity: opacity,
