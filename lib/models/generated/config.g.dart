@@ -386,6 +386,13 @@ _VpnProps _$VpnPropsFromJson(Map<String, dynamic> json) => _VpnProps(
       : AccessControlProps.fromJson(
           json['accessControlProps'] as Map<String, dynamic>,
         ),
+  autoDirectOnUpstreamGateway:
+      json['autoDirectOnUpstreamGateway'] as bool? ?? true,
+  upstreamGatewayAnchors:
+      (json['upstreamGatewayAnchors'] as List<dynamic>?)
+          ?.map((e) => e as String)
+          .toList() ??
+      defaultUpstreamGatewayAnchors,
 );
 
 Map<String, dynamic> _$VpnPropsToJson(_VpnProps instance) => <String, dynamic>{
@@ -397,6 +404,8 @@ Map<String, dynamic> _$VpnPropsToJson(_VpnProps instance) => <String, dynamic>{
   'inet4Address': instance.inet4Address,
   'inet6Address': instance.inet6Address,
   'accessControlProps': instance.accessControlProps,
+  'autoDirectOnUpstreamGateway': instance.autoDirectOnUpstreamGateway,
+  'upstreamGatewayAnchors': instance.upstreamGatewayAnchors,
 };
 
 _AuthenticationProps _$AuthenticationPropsFromJson(Map<String, dynamic> json) =>

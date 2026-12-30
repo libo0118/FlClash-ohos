@@ -14,6 +14,7 @@ import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/state.dart';
+import 'package:fl_clash/providers/upstream_anchor.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/banner.dart';
@@ -249,6 +250,11 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
     _away = away;
     if (!away) {
       _shownSince = DateTime.now().millisecondsSinceEpoch;
+      if (system.isOhos) {
+        unawaited(
+          ref.read(upstreamAnchorBypassProvider.notifier).syncFromService(),
+        );
+      }
     }
     for (final name in _pausedAway) {
       if (away) {
@@ -373,6 +379,12 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
       return;
     }
     try {
+      if (system.isOhos) {
+        await ref.read(upstreamAnchorBypassProvider.notifier).syncFromService();
+        if (!mounted) {
+          return;
+        }
+      }
       final state = await _core.api.general();
       if (mounted) {
         _writeState(_sync.settle(generation, state));
@@ -399,10 +411,15 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
 
   void _hearPendingEdits() => ref.read(updateParamsProvider);
 
-  void _adoptWithoutSendingBack(GeneralSettings general) {
+  void _adoptWithoutSendingBack(
+    GeneralSettings general, {
+    bool preserveMode = false,
+  }) {
     _hearPendingEdits();
     _edits?.close();
-    ref.read(coreGeneralActionProvider.notifier).adopt(general);
+    ref
+        .read(coreGeneralActionProvider.notifier)
+        .adopt(general, preserveMode: preserveMode);
     _watchEdits();
   }
 
@@ -418,7 +435,11 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
                 .setSelection(profileId, group, proxy);
           }
         case GeneralWrite(:final general):
-          _adoptWithoutSendingBack(general);
+          final preserveMode =
+              system.isOhos &&
+              ref.read(upstreamAnchorBypassProvider).active &&
+              general.mode == Mode.direct.name;
+          _adoptWithoutSendingBack(general, preserveMode: preserveMode);
       }
     }
   }

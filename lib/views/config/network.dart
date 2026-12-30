@@ -577,7 +577,44 @@ class VpnSections extends ConsumerWidget {
             appLocalizations.vpnAddressHint,
           ].join('\n'),
         ),
+        if (system.isOhos) const _UpstreamAnchorSection(),
       ],
+    );
+  }
+}
+
+class _UpstreamAnchorSection extends StatelessWidget {
+  const _UpstreamAnchorSection();
+
+  @override
+  Widget build(BuildContext context) {
+    return generateSection(
+      title: '上游旁路由',
+      items: [
+        _vpnToggle(
+          title: (_) => '上游旁路由自动切直连',
+          select: (state) => state.autoDirectOnUpstreamGateway,
+          update: (state, value) =>
+              state.copyWith(autoDirectOnUpstreamGateway: value),
+        ),
+        ConfigListEditItem(
+          title: (_) => '旁路由锚点列表',
+          itemMaxLength: TextInputLimits.domain,
+          selector: vpnSettingProvider.select(
+            (state) => state.upstreamGatewayAnchors,
+          ),
+          onChanged: _vpnWriter(
+            (state, value) => state.copyWith(
+              upstreamGatewayAnchors: value
+                  .map((item) => item.trim())
+                  .where((item) => item.isNotEmpty)
+                  .toSet()
+                  .toList(),
+            ),
+          ),
+        ),
+      ],
+      footer: '命中局域网旁路由（如 192.168.10.252:9090）时自动切直连，离开后自动恢复原模式',
     );
   }
 }

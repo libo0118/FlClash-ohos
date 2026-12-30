@@ -14,11 +14,15 @@ ConfigPatch updateParams(Ref ref) {
     appSettingProvider.select((state) => state.trafficStatistics),
   );
   final developerBuild = ref.watch(isDeveloperBuildProvider);
+  final anchorBypassActive =
+      system.isOhos &&
+      !developerBuild &&
+      ref.watch(upstreamAnchorBypassProvider.select((state) => state.active));
   return ref.watch(
     patchClashConfigProvider.select(
       (state) => configPatchOf(
         effectiveConfigOf(
-          state,
+          anchorBypassActive ? state.copyWith(mode: Mode.direct) : state,
           trafficStatistics: trafficStatistics,
           tunAllowed: !tunDisabled,
           developerBuild: developerBuild,
@@ -366,6 +370,9 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
       !developerBuild &&
       ref.watch(easyTierStatusProvider.select((state) => state.hasNodes));
   final easyTierEnabled = hasEasyTierInGroups || hasEasyTierInStatus;
+  final desiredMode = ref.watch(
+    patchClashConfigProvider.select((state) => state.mode.name),
+  );
   final routeAddress = ref.watch(vpnRouteAddressProvider.future);
   final modules = ref.watch(mitmModuleNetworkProvider.future);
   final tun = clashConfig.tun;
@@ -391,6 +398,9 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
     mtu: tun.mtu,
     congestionController: tun.congestionController,
     easyTierEnabled: easyTierEnabled,
+    autoDirectOnUpstreamGateway: vpnSetting.autoDirectOnUpstreamGateway,
+    upstreamGatewayAnchors: vpnSetting.upstreamGatewayAnchors,
+    desiredMode: desiredMode,
   );
 }
 

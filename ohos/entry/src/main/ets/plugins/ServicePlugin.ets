@@ -50,6 +50,11 @@ interface NativeLogPayload {
   Payload: string
 }
 
+interface AnchorBypassState {
+  active: boolean
+  anchor: string
+}
+
 interface EventEnvelopeBody {
   type?: string
   data?: Object
@@ -93,6 +98,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
   private obsFailedOperation: number | null = null
   private obsActiveOptions: VpnOptions | null = null
   private obsStartedAt: number = 0
+  private lastAnchorBypass: AnchorBypassState = { active: false, anchor: '' }
 
   constructor(entryAbility: EntryAbility) {
     this.parent = entryAbility
@@ -129,6 +135,7 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
     this.observationSink = events
     this.observationListenerId = typeof args === 'number' ? args : 1
     this.emitObservation()
+    this.emitAnchorBypass()
   }
 
   onCancel(args: Object): void {
@@ -157,6 +164,15 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
         break
       case "syncState":
         this.handleSyncState(call, result)
+        break
+      case "getAnchorBypassState":
+        result.success(new Map<string, Object>([
+          ['active', this.lastAnchorBypass.active],
+          ['anchor', this.lastAnchorBypass.anchor],
+        ]))
+        break
+      case "pauseAnchorBypass":
+        this.handlePauseAnchorBypass(result)
         break
       case "restore":
         this.handleRestore(rev ?? 0, result)
@@ -333,11 +349,35 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
     }).catch(() => { this.cardManager.publish('failed', false) })
   }
 
+  private emitAnchorBypass(): void {
+    this.channel?.invokeMethod('anchorBypass', JSON.stringify(this.lastAnchorBypass))
+  }
+
+  private handlePauseAnchorBypass(result: MethodResult): void {
+    const current = globalState.state ?? new State()
+    current.pauseAnchorBypass = true
+    const payload = JSON.stringify(current)
+    current.pauseAnchorBypass = false
+    globalState.state = current
+    this.lastAnchorBypass = { active: false, anchor: '' }
+    this.emitAnchorBypass()
+    this.parent.handleSyncState(payload).catch(() => {})
+    result.success(null)
+  }
+
   private handleEventPayload(raw: string): void {
     try {
       const parsed = JSON.parse(raw) as EventEnvelope
       const inner = parsed.arguments ?? parsed
       const type = inner.type ?? ''
+      if (type === 'anchorBypass') {
+        const data = inner.data as AnchorBypassState | undefined
+        const active = data?.active === true
+        const anchor = typeof data?.anchor === 'string' ? data.anchor : ''
+        this.lastAnchorBypass = { active, anchor }
+        this.emitAnchorBypass()
+        return
+      }
       if (type === 'nativeLog' || type === 'log') {
         this.channel?.invokeMethod('nativeLog', JSON.stringify(inner.data ?? parsed))
         return
@@ -370,10 +410,12 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       this.obsStartedAt = 0
       this.obsFailure = 'service'
       this.obsFailureMessage = message
+      this.lastAnchorBypass = { active: false, anchor: '' }
       ++this.cardStateRevision
       this.cardPending = false
       this.cardManager.publish('failed', false)
       this.emitObservation()
+      this.emitAnchorBypass()
       const stoppedPayload = new Map<string, Object | null>([
         ['revision', this.lastSeenRevision],
         ['control', null],
@@ -443,9 +485,11 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
       this.obsOwner = null
       this.obsActiveOptions = null
       this.obsStartedAt = 0
+      this.lastAnchorBypass = { active: false, anchor: '' }
       ++this.cardStateRevision
       this.cardManager.publish('stopped')
       this.emitObservation()
+      this.emitAnchorBypass()
       result.success(true)
     })
   }
@@ -484,6 +528,9 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
   private vpnOptionsChanged(next: VpnOptions): boolean {
     if (this.obsActiveOptions === null) return true
     try {
+      // Intentionally excludes desiredMode / autoDirectOnUpstreamGateway /
+      // upstreamGatewayAnchors because they apply live via syncState without
+      // rebuilding the TUN interface.
       return JSON.stringify(this.obsActiveOptions.accessControlProps) !== JSON.stringify(next.accessControlProps) ||
         this.obsActiveOptions.enable !== next.enable ||
         this.obsActiveOptions.ipv6 !== next.ipv6 ||
@@ -609,10 +656,12 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
         if (runTime === 0) {
           this.obsActiveOptions = null
           this.obsStartedAt = 0
+          this.lastAnchorBypass = { active: false, anchor: '' }
         }
         ++this.cardStateRevision
         this.cardManager.publish(message ? 'failed' : runTime !== 0 ? 'connected' : 'stopped')
         this.emitObservation()
+        this.emitAnchorBypass()
         const stoppedPayload = new Map<string, Object | null>([
           ['revision', revision],
           ['control', null],

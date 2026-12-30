@@ -187,6 +187,66 @@ function testPowerAndNotificationContracts() {
   )
 }
 
+function testUpstreamAnchorAutoDirectContract() {
+  const concordClient = readEts('utils/ConcordLocalClient.ets')
+  assert.match(concordClient, /async\s+patchMode\s*\(/, 'ConcordLocalClient must expose patchMode(mode)')
+  assert.match(concordClient, /'config\.patch'/, 'patchMode must invoke config.patch RPC')
+  assert.match(concordClient, /async\s+getGeneralMode\s*\(/, 'ConcordLocalClient must expose getGeneralMode()')
+  assert.match(concordClient, /'config\.general'/, 'getGeneralMode must invoke config.general RPC')
+
+  const netSrc = readEts('managers/NetworkManager.ets')
+  assert.match(netSrc, /export interface PhysicalNetworkSnapshot/, 'NetworkManager must export PhysicalNetworkSnapshot')
+  for (const field of ['isWifiOrEthernet', 'ipv4Addresses', 'signature']) {
+    assert.match(netSrc, new RegExp(`\\b${field}\\b`), `PhysicalNetworkSnapshot must include ${field}`)
+  }
+  assert.match(netSrc, /getLastSnapshot\s*\(/, 'NetworkManager must expose getLastSnapshot()')
+
+  const vpnSrc = readEts('extensionAbility/VpnExtAbility.ets')
+  assert.match(vpnSrc, /ANCHOR_PROBE_TIMEOUT_MS\s*=\s*500\b/, 'VpnExtAbility anchor probe timeout must be 500ms')
+  assert.match(vpnSrc, /function matchAnchorsForSnapshot\s*\(/, 'VpnExtAbility must define matchAnchorsForSnapshot')
+  assert.match(vpnSrc, /!snapshot\.isWifiOrEthernet/, 'matchAnchorsForSnapshot must short-circuit non-WiFi/Ethernet')
+  assert.match(vpnSrc, /http:\/\/\$\{anchor\}\/version/, 'VpnExtAbility must probe http://<anchor>/version')
+  assert.match(vpnSrc, /connectTimeout:\s*ANCHOR_PROBE_TIMEOUT_MS/, 'anchor probe must set 500ms connectTimeout')
+  assert.match(vpnSrc, /readTimeout:\s*ANCHOR_PROBE_TIMEOUT_MS/, 'anchor probe must set 500ms readTimeout')
+  assert.match(vpnSrc, /req\.destroy\s*\(\)/, 'anchor probe must clean up via req.destroy()')
+  assert.match(vpnSrc, /manualOverridePaused/, 'VpnExtAbility must track manualOverridePaused')
+  assert.match(vpnSrc, /type:\s*'anchorBypass'/, 'VpnExtAbility must emit anchorBypass events')
+
+  const stateSrc = readEts('models/State.ets')
+  for (const field of ['autoDirectOnUpstreamGateway', 'upstreamGatewayAnchors', 'desiredMode', 'pauseAnchorBypass']) {
+    assert.match(stateSrc, new RegExp(`\\b${field}\\b`), `State.ets must define ${field}`)
+  }
+
+  const pluginSrc = readEts('plugins/ServicePlugin.ets')
+  for (const sym of ['getAnchorBypassState', 'pauseAnchorBypass', 'anchorBypass']) {
+    assert.match(pluginSrc, new RegExp(`\\b${sym}\\b`), `ServicePlugin.ets must handle ${sym}`)
+  }
+  const changedMatch = pluginSrc.match(/private vpnOptionsChanged\s*\([^)]*\)[^{]*\{([\s\S]*?)^\s{2}\}/m)
+  assert.ok(changedMatch, 'ServicePlugin.ets must define vpnOptionsChanged')
+  const changedBody = changedMatch[1].replace(/\/\/[^\n]*/g, '')
+  for (const field of ['autoDirectOnUpstreamGateway', 'upstreamGatewayAnchors', 'desiredMode']) {
+    assert.ok(
+      !changedBody.includes(field),
+      `vpnOptionsChanged must not rebuild TUN when ${field} changes`,
+    )
+  }
+
+  const configDart = fs.readFileSync(path.join(repoRoot, 'lib/models/config.dart'), 'utf8')
+  assert.ok(configDart.includes("'192.168.10.252:9090'"), 'config.dart must preset home anchor 192.168.10.252:9090')
+  assert.ok(configDart.includes("'192.168.6.252:9090'"), 'config.dart must preset office anchor 192.168.6.252:9090')
+
+  const upstreamProvider = fs.readFileSync(path.join(repoRoot, 'lib/providers/upstream_anchor.dart'), 'utf8')
+  assert.match(upstreamProvider, /upstreamAnchorBypassProvider/, 'upstream_anchor.dart must expose upstreamAnchorBypassProvider')
+  assert.match(upstreamProvider, /pauseForCurrentNetwork\s*\(/, 'upstream_anchor.dart must expose pauseForCurrentNetwork()')
+
+  const setupApply = fs.readFileSync(path.join(repoRoot, 'lib/providers/actions/setup_apply.dart'), 'utf8')
+  assert.match(setupApply, /upstreamAnchorBypassProvider/, 'setup_apply.dart must read upstreamAnchorBypassProvider')
+  assert.match(setupApply, /effective\.copyWith\(\s*mode:\s*Mode\.direct\s*\)/, 'setup_apply.dart must apply session-only Mode.direct override')
+
+  const coreGeneral = fs.readFileSync(path.join(repoRoot, 'lib/providers/actions/core_general.dart'), 'utf8')
+  assert.match(coreGeneral, /preserveMode/, 'core_general.dart must support preserveMode to avoid polluting persisted mode')
+}
+
 function testPrismUiPatchScript() {
   const scriptPath = path.join(repoRoot, '.github/patch-prism-ui-ohos.cjs')
   if (!fs.existsSync(scriptPath)) {
@@ -206,6 +266,7 @@ function main() {
     ['VpnCardManager deduplication', testVpnCardDeduplication],
     ['Native EasyTier cleanup (no legacy HAR/secret glue)', testNativeEasyTierNoLegacyGlue],
     ['VpnExtAbility Concord contract', testVpnExtAbilityConcordContract],
+    ['Upstream anchor auto-direct contract', testUpstreamAnchorAutoDirectContract],
     ['PowerManager & NotificationManager contracts', testPowerAndNotificationContracts],
     ['patch-prism-ui-ohos.cjs --check', testPrismUiPatchScript],
   ]

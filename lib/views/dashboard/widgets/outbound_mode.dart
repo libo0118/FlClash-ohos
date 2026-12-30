@@ -41,8 +41,51 @@ class _NoProfileNote extends StatelessWidget {
 }
 
 void changeOutboundMode(WidgetRef ref, Mode mode) {
-  if (ref.read(patchClashConfigProvider).mode == mode) return;
+  final anchorActive =
+      system.isOhos && ref.read(upstreamAnchorBypassProvider).active;
+  if (!anchorActive && ref.read(patchClashConfigProvider).mode == mode) return;
   ref.read(setupActionProvider.notifier).changeMode(mode);
+}
+
+class _AnchorBypassBanner extends StatelessWidget {
+  const _AnchorBypassBanner({required this.anchor});
+
+  final String anchor;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final label = anchor.isNotEmpty
+        ? '上游旁路由直连 · $anchor'
+        : '上游旁路由直连';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: ShapeDecoration(
+        color: scheme.successContainer,
+        shape: AppShape.all(10),
+      ),
+      child: Row(
+        spacing: 6,
+        children: [
+          GlyphIcon(
+            AppGlyphs.target,
+            size: 14,
+            color: scheme.onSuccessContainer,
+          ),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyle.caption1
+                  .of(context)
+                  .copyWith(color: scheme.onSuccessContainer),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class OutboundModeCard extends ConsumerWidget {
@@ -55,6 +98,10 @@ class OutboundModeCard extends ConsumerWidget {
     final mode = ref.watch(
       patchClashConfigProvider.select((state) => state.mode),
     );
+    final anchorBypass = system.isOhos
+        ? ref.watch(upstreamAnchorBypassProvider)
+        : const UpstreamAnchorBypassState();
+    final effectiveMode = anchorBypass.active ? Mode.direct : mode;
     final tone = DashboardColors.of(context).tone;
     final style = AppTextStyle.footnote.of(context, emphasized: true);
     final noProfile = _hasNoProfile(ref);
@@ -66,6 +113,10 @@ class OutboundModeCard extends ConsumerWidget {
             glyph: AppGlyphs.split,
             title: context.appLocalizations.outbound,
           ),
+          if (anchorBypass.active) ...[
+            const SizedBox(height: 8),
+            _AnchorBypassBanner(anchor: anchorBypass.anchor),
+          ],
           const SizedBox(height: 12),
           if (noProfile)
             ConstrainedBox(
@@ -81,7 +132,7 @@ class OutboundModeCard extends ConsumerWidget {
                 for (final (index, item) in Mode.values.indexed)
                   Expanded(
                     child: ConnectedButton(
-                      selected: item == mode,
+                      selected: item == effectiveMode,
                       first: index == 0,
                       last: index == Mode.values.length - 1,
                       outer: _outer,

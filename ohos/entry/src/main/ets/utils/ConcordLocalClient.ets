@@ -60,6 +60,10 @@ interface SetPressureParams {
   level: number
 }
 
+interface ConfigPatchModeParams {
+  mode: string
+}
+
 interface ReplaySourceParam {
   replay: Object
 }
@@ -285,6 +289,24 @@ export default class ConcordLocalClient {
   async setPressure(level: number): Promise<void> {
     const params: SetPressureParams = { level }
     await this.call('core.setPressure', params, 5000)
+  }
+
+  async patchMode(mode: string): Promise<void> {
+    const normalized = mode.trim().toLowerCase()
+    if (normalized !== 'rule' && normalized !== 'global' && normalized !== 'direct') {
+      return
+    }
+    const params: ConfigPatchModeParams = { mode: normalized }
+    await this.call('config.patch', params, 5000)
+  }
+
+  async getGeneralMode(): Promise<string | null> {
+    const res = await this.call('config.general', new Object(), 5000)
+    if (res === null || typeof res !== 'object') {
+      return null
+    }
+    const mode = readStringField(res as Record<string, Object>, 'mode').trim().toLowerCase()
+    return mode.length > 0 ? mode : null
   }
 
   async applyReplay(replay: Object): Promise<void> {

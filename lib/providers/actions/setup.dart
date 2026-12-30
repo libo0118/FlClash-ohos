@@ -580,7 +580,16 @@ class SetupAction extends _$SetupAction
     );
   }
 
-  void changeMode(Mode mode) {
+  void changeMode(Mode mode, {bool userInitiated = true}) {
+    if (userInitiated &&
+        system.isOhos &&
+        ref.read(upstreamAnchorBypassProvider).active) {
+      unawaited(
+        ref
+            .read(upstreamAnchorBypassProvider.notifier)
+            .pauseForCurrentNetwork(),
+      );
+    }
     ref
         .read(patchClashConfigProvider.notifier)
         .update((state) => state.copyWith(mode: mode));

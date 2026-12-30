@@ -24,6 +24,7 @@ import 'database.dart';
 import 'easytier.dart';
 import 'mitm.dart';
 import 'tailnet.dart';
+import 'upstream_anchor.dart';
 
 part 'generated/state.g.dart';
 part 'state/proxies.dart';

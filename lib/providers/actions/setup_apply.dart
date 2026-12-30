@@ -107,12 +107,19 @@ class SetupConfigApplier {
     PatchClashConfig config,
     DesktopCoreSession? session,
   ) {
-    return effectiveConfigOf(
+    final developerBuild = _ref.read(isDeveloperBuildProvider);
+    final effective = effectiveConfigOf(
       config,
       trafficStatistics: _ref.read(appSettingProvider).trafficStatistics,
       tunAllowed: _admitsTun(session),
-      developerBuild: _ref.read(isDeveloperBuildProvider),
+      developerBuild: developerBuild,
     );
+    if (system.isOhos &&
+        !developerBuild &&
+        _ref.read(upstreamAnchorBypassProvider).active) {
+      return effective.copyWith(mode: Mode.direct);
+    }
+    return effective;
   }
 
   ConfigInputs _effectiveInputs(DesktopCoreSession? session) {

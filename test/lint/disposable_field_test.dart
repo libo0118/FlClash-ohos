@@ -26,8 +26,9 @@ const _allowed = {
   'lib/plugins/app.dart#floatingKeyboard',
   'lib/plugins/app.dart#_networkChanges',
   // `Service` is the process-wide Android/OHOS singleton; its broadcast
-  // controller relays native logs for the whole run.
+  // controllers relay native logs and upstream anchor state for the whole run.
   'lib/plugins/service.dart#_nativeLogsController',
+  'lib/plugins/service.dart#_anchorBypassController',
   // `Window` is the process-wide desktop window singleton; the notifier tracks
   // whether it is shown for the whole run.
   'lib/common/window.dart#_shown',

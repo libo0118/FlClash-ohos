@@ -30,6 +30,9 @@ export class VpnOptions {
   mtu: number = 1400
   congestionController: string = ''
   easyTierEnabled: boolean = false
+  autoDirectOnUpstreamGateway: boolean = true
+  upstreamGatewayAnchors: string[] = []
+  desiredMode: string = 'rule'
 
   constructor() {
   }
@@ -80,6 +83,7 @@ export class State {
   mitm: boolean = false
   externalController: string = ""
   externalControllerCors: boolean = false
+  pauseAnchorBypass: boolean = false
   vpnOptions: VpnOptions | null = null
   setupParams: SetupParams | null = null
 

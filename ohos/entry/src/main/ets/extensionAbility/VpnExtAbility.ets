@@ -1,4 +1,4 @@
-import { vpnExtension, VpnExtensionAbility, connection } from '@kit.NetworkKit'
+import { vpnExtension, VpnExtensionAbility, connection, http } from '@kit.NetworkKit'
 import { Want } from '@kit.AbilityKit'
 import { rpc } from '@kit.IPCKit'
 import { deviceInfo, BusinessError } from '@kit.BasicServicesKit'
@@ -15,7 +15,7 @@ import { AccessControlMode, State, VpnOptions } from '../models/State'
 import { ChunkedSender, ChunkedReader } from '../utils/Rpc'
 import ConcordLocalClient from '../utils/ConcordLocalClient'
 import PowerManager from '../managers/PowerManager'
-import NetworkManager from '../managers/NetworkManager'
+import NetworkManager, { PhysicalNetworkSnapshot } from '../managers/NetworkManager'
 import VpnCardManager from '../managers/VpnCardManager'
 
 const IPV4_ADDRESS = '172.19.0.1/30'
@@ -25,6 +25,8 @@ const DNS6 = 'fdfe:dcba:9876::2'
 const NET_ANY = '0.0.0.0'
 const NET_ANY6 = '::'
 const DEFAULT_OHOS_MTU = 1400
+const ANCHOR_PROBE_TIMEOUT_MS = 500
+const ANCHOR_DEBOUNCE_MS = 300
 
 interface SocketEndpoint {
   socketPath: string
@@ -47,9 +49,32 @@ interface DiagnosticMessage {
   arguments: DiagnosticEvent
 }
 
+interface AnchorBypassPayload {
+  active: boolean
+  anchor: string
+}
+
+interface AnchorBypassEvent {
+  type: string
+  data: AnchorBypassPayload
+}
+
+interface AnchorBypassMessage {
+  method: string
+  arguments: AnchorBypassEvent
+}
+
+interface ParsedAnchor {
+  host: string
+  port: number
+  normalized: string
+}
+
 interface SyncedSharedState {
   currentProfileName?: string
   openLogs?: boolean
+  mode?: string
+  pauseAnchorBypass?: boolean
   vpnOptions?: VpnOptions | null
 }
 
@@ -64,6 +89,126 @@ function sanitizePackageList(packages: string[] | undefined): string[] {
     .map((item: string) => (typeof item === 'string' ? item.trim() : ''))
     .filter((item: string) => item.length > 0)
   return Array.from(new Set<string>(cleaned))
+}
+
+function normalizeMode(raw: string | undefined): string | null {
+  if (typeof raw !== 'string') return null
+  const mode = raw.trim().toLowerCase()
+  if (mode === 'rule' || mode === 'global' || mode === 'direct') {
+    return mode
+  }
+  return null
+}
+
+function parseIpv4ToUint32(ip: string): number | null {
+  const parts = ip.split('.')
+  if (parts.length !== 4) return null
+  let value = 0
+  for (let i = 0; i < 4; i++) {
+    const part = parts[i]
+    if (part.length === 0 || part.length > 3) return null
+    for (let j = 0; j < part.length; j++) {
+      const code = part.charCodeAt(j)
+      if (code < 48 || code > 57) return null
+    }
+    const octet = Number(part)
+    if (octet < 0 || octet > 255) return null
+    value = ((value << 8) | octet) >>> 0
+  }
+  return value
+}
+
+function isIpInSubnet(ip: number, subnetIp: number, prefixLength: number): boolean {
+  if (prefixLength <= 0) return true
+  if (prefixLength >= 32) return ip === subnetIp
+  const mask = (0xffffffff << (32 - prefixLength)) >>> 0
+  return ((ip & mask) >>> 0) === ((subnetIp & mask) >>> 0)
+}
+
+function parseAnchorHostPort(raw: string): ParsedAnchor | null {
+  if (typeof raw !== 'string') return null
+  let text = raw.trim()
+  if (text.length === 0) return null
+  if (text.startsWith('http://')) {
+    text = text.slice(7)
+  } else if (text.startsWith('https://')) {
+    text = text.slice(8)
+  }
+  const slashIdx = text.indexOf('/')
+  if (slashIdx >= 0) {
+    text = text.slice(0, slashIdx)
+  }
+  const colonIdx = text.lastIndexOf(':')
+  if (colonIdx <= 0 || colonIdx !== text.indexOf(':')) return null
+  const host = text.slice(0, colonIdx).trim()
+  const portText = text.slice(colonIdx + 1).trim()
+  if (parseIpv4ToUint32(host) === null) return null
+  if (portText.length === 0 || portText.length > 5) return null
+  for (let i = 0; i < portText.length; i++) {
+    const code = portText.charCodeAt(i)
+    if (code < 48 || code > 57) return null
+  }
+  const port = Number(portText)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+  return {
+    host,
+    port,
+    normalized: `${host}:${port}`,
+  }
+}
+
+function sanitizeAnchorList(anchors: string[] | undefined): string[] {
+  if (!Array.isArray(anchors)) return []
+  const cleaned: string[] = []
+  const seen = new Set<string>()
+  for (const item of anchors) {
+    const parsed = parseAnchorHostPort(item)
+    if (parsed !== null && !seen.has(parsed.normalized)) {
+      seen.add(parsed.normalized)
+      cleaned.push(parsed.normalized)
+    }
+  }
+  return cleaned
+}
+
+function areStringArraysEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+export function matchAnchorsForSnapshot(
+  anchors: string[],
+  snapshot: PhysicalNetworkSnapshot,
+): string[] {
+  if (!snapshot.isWifiOrEthernet || anchors.length === 0) {
+    return []
+  }
+  const matched: string[] = []
+  const seen = new Set<string>()
+  for (const raw of anchors) {
+    const parsed = parseAnchorHostPort(raw)
+    if (parsed === null || seen.has(parsed.normalized)) continue
+    const anchorIp = parseIpv4ToUint32(parsed.host)
+    if (anchorIp === null) continue
+    let hit = snapshot.gateways.includes(parsed.host)
+    if (!hit) {
+      for (const local of snapshot.ipv4Addresses) {
+        const localIp = parseIpv4ToUint32(local.address)
+        if (localIp !== null && isIpInSubnet(anchorIp, localIp, local.prefixLength)) {
+          hit = true
+          break
+        }
+      }
+    }
+    if (hit) {
+      seen.add(parsed.normalized)
+      matched.push(parsed.normalized)
+    }
+  }
+  return matched
 }
 
 export enum RPCType {
@@ -158,6 +303,18 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   private logsEnabled: boolean = false
   private cachedState: State | null = null
 
+  private autoDirectEnabled: boolean = true
+  private upstreamAnchors: string[] = []
+  private desiredUserMode: string = 'rule'
+  private anchorBypassActive: boolean = false
+  private anchorHitAddress: string = ''
+  private manualOverridePaused: boolean = false
+  private lastPhysicalSignature: string = ''
+  private anchorProbeSeq: number = 0
+  private anchorDebounceTimer: number = -1
+  private latestAnchorMessage: string | undefined
+  private deliveredAnchorMessage: string | undefined
+
   onCreate(_want: Want): void {
     this.vpnConnection = vpnExtension.createVpnConnection(this.context)
     this.powerManager = new PowerManager(
@@ -179,6 +336,8 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     this.recordDiagnostic('VPN', 'info', '扩展销毁，开始清理')
     this.destroyed = true
     ++this.startGeneration
+    this.clearAnchorDebounce()
+    ++this.anchorProbeSeq
     this.enqueue(async () => {
       await this.stopVpn()
       await this.networkManager?.unsubscribe()
@@ -256,34 +415,182 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     return this.context.applicationInfo?.name || 'com.follow.clash'
   }
 
+  private clearAnchorDebounce(): void {
+    if (this.anchorDebounceTimer !== -1) {
+      clearTimeout(this.anchorDebounceTimer)
+      this.anchorDebounceTimer = -1
+    }
+  }
+
+  private publishAnchorBypass(active: boolean, anchor: string): void {
+    const payload: AnchorBypassPayload = { active, anchor }
+    const event: AnchorBypassEvent = { type: 'anchorBypass', data: payload }
+    const envelope: AnchorBypassMessage = { method: 'message', arguments: event }
+    this.latestAnchorMessage = JSON.stringify(envelope)
+    this.flushDiagnosticLogs().catch(() => {})
+  }
+
+  private async probeUpstreamAnchor(anchor: string): Promise<boolean> {
+    const req = http.createHttp()
+    try {
+      const options: http.HttpRequestOptions = {
+        method: http.RequestMethod.GET,
+        connectTimeout: ANCHOR_PROBE_TIMEOUT_MS,
+        readTimeout: ANCHOR_PROBE_TIMEOUT_MS,
+        usingCache: false,
+        usingProxy: false,
+        expectDataType: http.HttpDataType.STRING,
+      }
+      const response = await req.request(`http://${anchor}/version`, options)
+      return response.responseCode === 200 || response.responseCode === 401
+    } catch (_) {
+      return false
+    } finally {
+      try {
+        req.destroy()
+      } catch (_) {
+        // Ignore cleanup error.
+      }
+    }
+  }
+
+  private async restoreUserModeFromBypass(seq: number): Promise<void> {
+    if (!this.anchorBypassActive) return
+    const restoreMode = this.desiredUserMode || 'rule'
+    this.anchorBypassActive = false
+    this.anchorHitAddress = ''
+    this.publishAnchorBypass(false, '')
+    if (this.coreStarted && !this.destroyed && seq === this.anchorProbeSeq) {
+      try {
+        await this.concord.patchMode(restoreMode)
+        this.recordDiagnostic('AutoDirect', 'info', `离开上游旁路由，恢复 ${restoreMode} 模式`)
+      } catch (err) {
+        this.recordDiagnostic(
+          'AutoDirect',
+          'warning',
+          `恢复 ${restoreMode} 模式失败: ${(err as Error)?.message ?? String(err)}`,
+        )
+      }
+    }
+  }
+
+  private async evaluateUpstreamAnchor(snapshot: PhysicalNetworkSnapshot): Promise<void> {
+    const seq = ++this.anchorProbeSeq
+    if (this.destroyed || !this.coreStarted || !this.tunStarted) {
+      return
+    }
+    if (this.manualOverridePaused) {
+      return
+    }
+    if (!this.autoDirectEnabled || this.upstreamAnchors.length === 0) {
+      await this.restoreUserModeFromBypass(seq)
+      return
+    }
+
+    const candidates = matchAnchorsForSnapshot(this.upstreamAnchors, snapshot)
+    if (candidates.length === 0) {
+      await this.restoreUserModeFromBypass(seq)
+      return
+    }
+
+    let matchedAnchor = ''
+    for (const candidate of candidates) {
+      const ok = await this.probeUpstreamAnchor(candidate)
+      if (seq !== this.anchorProbeSeq || this.destroyed || !this.tunStarted || this.manualOverridePaused) {
+        return
+      }
+      if (ok) {
+        matchedAnchor = candidate
+        break
+      }
+    }
+
+    if (matchedAnchor.length > 0) {
+      if (!this.anchorBypassActive || this.anchorHitAddress !== matchedAnchor) {
+        try {
+          if (!this.anchorBypassActive) {
+            const currentMode = await this.concord.getGeneralMode().catch(() => null)
+            if (currentMode !== null && currentMode !== 'direct') {
+              this.desiredUserMode = currentMode
+            }
+          }
+          await this.concord.patchMode('direct')
+          if (seq !== this.anchorProbeSeq || this.destroyed || !this.tunStarted || this.manualOverridePaused) {
+            return
+          }
+          this.anchorBypassActive = true
+          this.anchorHitAddress = matchedAnchor
+          this.recordDiagnostic('AutoDirect', 'info', `命中上游旁路由 ${matchedAnchor}，自动切换直连模式`)
+          this.publishAnchorBypass(true, matchedAnchor)
+        } catch (err) {
+          this.recordDiagnostic(
+            'AutoDirect',
+            'warning',
+            `切换直连模式失败 (${matchedAnchor}): ${(err as Error)?.message ?? String(err)}`,
+          )
+        }
+      }
+    } else {
+      await this.restoreUserModeFromBypass(seq)
+    }
+  }
+
+  private scheduleAnchorEvaluation(snapshot: PhysicalNetworkSnapshot, immediate: boolean): void {
+    this.clearAnchorDebounce()
+    if (this.destroyed || !this.coreStarted || !this.tunStarted) {
+      return
+    }
+    if (snapshot.signature !== this.lastPhysicalSignature) {
+      this.lastPhysicalSignature = snapshot.signature
+      if (this.manualOverridePaused) {
+        this.manualOverridePaused = false
+      }
+    }
+    if (immediate) {
+      this.evaluateUpstreamAnchor(snapshot).catch(() => {})
+      return
+    }
+    this.anchorDebounceTimer = setTimeout(() => {
+      this.anchorDebounceTimer = -1
+      this.evaluateUpstreamAnchor(snapshot).catch(() => {})
+    }, ANCHOR_DEBOUNCE_MS)
+  }
+
   private startNetworkMonitoring(): void {
     if (!this.networkManager) return
-    this.networkManager.subscribe((dnsServers: string[], interfaceChanged: boolean) => {
-      this.recordDiagnostic(
-        'VPN',
-        'info',
-        `物理网络 DNS 更新: [${dnsServers.join(', ')}] interfaceChanged=${interfaceChanged}`,
-      )
-      if (this.coreStarted) {
-        this.concord.updateNetwork(dnsServers, interfaceChanged).catch((err: Error) => {
-          this.recordDiagnostic('VPN', 'warning', `推送物理 DNS 失败: ${err?.message ?? err}`)
-        })
+    this.networkManager.subscribe((snapshot: PhysicalNetworkSnapshot) => {
+      if (snapshot.dnsServers.length > 0 || snapshot.interfaceChanged) {
+        this.recordDiagnostic(
+          'VPN',
+          'info',
+          `物理网络 DNS 更新: [${snapshot.dnsServers.join(', ')}] interfaceChanged=${snapshot.interfaceChanged}`,
+        )
+        if (this.coreStarted) {
+          this.concord.updateNetwork(snapshot.dnsServers, snapshot.interfaceChanged).catch((err: Error) => {
+            this.recordDiagnostic('VPN', 'warning', `推送物理 DNS 失败: ${err?.message ?? err}`)
+          })
+        }
+      }
+      if (this.tunStarted) {
+        this.scheduleAnchorEvaluation(snapshot, false)
       }
     }).catch((err: Error) => {
       this.recordDiagnostic('VPN', 'warning', `订阅物理网络监听失败: ${err?.message ?? err}`)
     })
   }
 
-  private async pushLatestPhysicalDns(interfaceChanged: boolean): Promise<void> {
-    if (!this.networkManager || !this.coreStarted) return
+  private async pushLatestPhysicalDns(interfaceChanged: boolean): Promise<PhysicalNetworkSnapshot | null> {
+    if (!this.networkManager || !this.coreStarted) return null
     try {
-      const dnsServers = await this.networkManager.refresh(false)
-      if (dnsServers.length > 0) {
-        this.recordDiagnostic('VPN', 'info', `同步物理 DNS 到 Concord: [${dnsServers.join(', ')}]`)
-        await this.concord.updateNetwork(dnsServers, interfaceChanged)
+      const snapshot = await this.networkManager.refresh(false)
+      if (snapshot.dnsServers.length > 0) {
+        this.recordDiagnostic('VPN', 'info', `同步物理 DNS 到 Concord: [${snapshot.dnsServers.join(', ')}]`)
+        await this.concord.updateNetwork(snapshot.dnsServers, interfaceChanged)
       }
+      return snapshot
     } catch (err) {
       this.recordDiagnostic('VPN', 'warning', `刷新物理 DNS 失败: ${(err as Error)?.message ?? err}`)
+      return null
     }
   }
 
@@ -387,6 +694,15 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   }
 
   private async stopVpn(): Promise<void> {
+    this.clearAnchorDebounce()
+    ++this.anchorProbeSeq
+    this.manualOverridePaused = false
+    this.lastPhysicalSignature = ''
+    if (this.anchorBypassActive) {
+      this.anchorBypassActive = false
+      this.anchorHitAddress = ''
+      this.publishAnchorBypass(false, '')
+    }
     await this.powerManager?.unsubscribe().catch(() => {})
     if (this.tunStarted) {
       try {
@@ -437,10 +753,14 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     if (this.diagnosticSending || !this.diagnosticRemote) return
     this.diagnosticSending = true
     try {
-      while (this.diagnosticRemote && this.diagnosticBacklog.length > 0) {
+      while (this.diagnosticRemote &&
+        (this.latestAnchorMessage !== this.deliveredAnchorMessage || this.diagnosticBacklog.length > 0)) {
         const remote = this.diagnosticRemote
         const listenerGeneration = this.eventListenerGeneration
-        const data = this.diagnosticBacklog[0]
+        const anchorMsg = this.latestAnchorMessage !== this.deliveredAnchorMessage
+          ? this.latestAnchorMessage
+          : undefined
+        const data = anchorMsg ?? this.diagnosticBacklog[0]
         try {
           await this.sender.send(remote, 0, data, null)
         } catch (_) {
@@ -449,13 +769,18 @@ export default class VpnExtAbility extends VpnExtensionAbility {
           }
           break
         }
-        if (this.diagnosticBacklog[0] === data) {
+        if (anchorMsg !== undefined) {
+          if (listenerGeneration === this.eventListenerGeneration) {
+            this.deliveredAnchorMessage = anchorMsg
+          }
+        } else if (this.diagnosticBacklog[0] === data) {
           this.diagnosticBacklog.shift()
         }
       }
     } finally {
       this.diagnosticSending = false
-      if (this.diagnosticRemote && this.diagnosticBacklog.length > 0) {
+      if (this.diagnosticRemote &&
+        (this.latestAnchorMessage !== this.deliveredAnchorMessage || this.diagnosticBacklog.length > 0)) {
         this.flushDiagnosticLogs().catch(() => {})
       }
     }
@@ -486,6 +811,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   handleSetEventListener(remote: rpc.RemoteObject): void {
     ++this.eventListenerGeneration
     this.diagnosticRemote = remote
+    this.deliveredAnchorMessage = undefined
     this.flushDiagnosticLogs().catch(() => {})
   }
 
@@ -499,8 +825,50 @@ export default class VpnExtAbility extends VpnExtensionAbility {
       if (typeof parsed.openLogs === 'boolean') {
         this.logsEnabled = parsed.openLogs
       }
+      let anchorConfigChanged = false
+      const opts = parsed.vpnOptions
+      if (opts !== undefined && opts !== null) {
+        if (typeof opts.autoDirectOnUpstreamGateway === 'boolean') {
+          if (this.autoDirectEnabled !== opts.autoDirectOnUpstreamGateway) {
+            this.autoDirectEnabled = opts.autoDirectOnUpstreamGateway
+            anchorConfigChanged = true
+          }
+        }
+        if (Array.isArray(opts.upstreamGatewayAnchors)) {
+          const nextAnchors = sanitizeAnchorList(opts.upstreamGatewayAnchors)
+          if (!areStringArraysEqual(this.upstreamAnchors, nextAnchors)) {
+            this.upstreamAnchors = nextAnchors
+            anchorConfigChanged = true
+          }
+        }
+        const optMode = normalizeMode(opts.desiredMode)
+        if (optMode !== null && (!this.anchorBypassActive || parsed.pauseAnchorBypass === true || optMode !== 'direct')) {
+          this.desiredUserMode = optMode
+        }
+      }
+      const stateMode = normalizeMode(parsed.mode)
+      if (stateMode !== null && (!this.anchorBypassActive || parsed.pauseAnchorBypass === true || stateMode !== 'direct')) {
+        this.desiredUserMode = stateMode
+      }
+      if (parsed.pauseAnchorBypass === true) {
+        this.manualOverridePaused = true
+        this.clearAnchorDebounce()
+        ++this.anchorProbeSeq
+        if (this.anchorBypassActive) {
+          this.anchorBypassActive = false
+          this.anchorHitAddress = ''
+          this.publishAnchorBypass(false, '')
+          const restoreMode = this.desiredUserMode || 'rule'
+          if (this.coreStarted && !this.destroyed) {
+            this.concord.patchMode(restoreMode).catch(() => {})
+          }
+          this.recordDiagnostic('AutoDirect', 'info', `用户手动切换模式，已暂停当前网段自动直连并恢复 ${restoreMode}`)
+        }
+      } else if (anchorConfigChanged && this.tunStarted && this.networkManager) {
+        this.scheduleAnchorEvaluation(this.networkManager.getLastSnapshot(), true)
+      }
       if (typeof parsed.currentProfileName === 'string' && parsed.currentProfileName.length > 0) {
-        const easyTierEnabled = parsed.vpnOptions?.easyTierEnabled === true
+        const easyTierEnabled = opts?.easyTierEnabled === true
         new VpnCardManager(this.context).updateSummary(parsed.currentProfileName, easyTierEnabled)
       }
       this.cachedState = parsed as State
@@ -511,7 +879,17 @@ export default class VpnExtAbility extends VpnExtensionAbility {
 
   handleStartService(vpnOptions: VpnOptions, runTime: number, remote: rpc.RemoteObject): void {
     const easyTierEnabled = vpnOptions.easyTierEnabled === true
-    this.recordDiagnostic('VPN', 'info', `收到启动请求，EasyTier=${easyTierEnabled ? '开启（原生）' : '关闭'}`)
+    this.autoDirectEnabled = vpnOptions.autoDirectOnUpstreamGateway !== false
+    this.upstreamAnchors = sanitizeAnchorList(vpnOptions.upstreamGatewayAnchors)
+    const startDesiredMode = normalizeMode(vpnOptions.desiredMode)
+    if (startDesiredMode !== null) {
+      this.desiredUserMode = startDesiredMode
+    }
+    this.recordDiagnostic(
+      'VPN',
+      'info',
+      `收到启动请求，EasyTier=${easyTierEnabled ? '开启（原生）' : '关闭'}，自动旁路直连=${this.autoDirectEnabled ? '开启' : '关闭'}`,
+    )
     const generation = ++this.startGeneration
     this.enqueue(async () => {
       let stage = 'VPN 初始化'
@@ -526,6 +904,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
           throw new Error('VpnConnection 未初始化')
         }
 
+        let latestSnapshot: PhysicalNetworkSnapshot | null = null
         if (vpnOptions.enable) {
           stage = 'VPN 同步物理 DNS'
           await this.pushLatestPhysicalDns(false)
@@ -584,7 +963,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
             vpnOptions.congestionController,
           )
           this.tunStarted = true
-          await this.pushLatestPhysicalDns(false)
+          latestSnapshot = await this.pushLatestPhysicalDns(false)
 
           stage = 'VPN 生成连接标识'
           this.recordDiagnostic('VPN', 'info', stage)
@@ -602,6 +981,12 @@ export default class VpnExtAbility extends VpnExtensionAbility {
         this.recordDiagnostic('VPN', 'info', stage)
         await this.powerManager?.subscribe().catch(() => {})
         this.startNetworkMonitoring()
+        if (this.tunStarted) {
+          const snapshotToEval = latestSnapshot ?? this.networkManager?.getLastSnapshot() ?? null
+          if (snapshotToEval !== null) {
+            this.scheduleAnchorEvaluation(snapshotToEval, true)
+          }
+        }
         this.runTime = runTime !== 0 ? runTime : Date.now()
         new VpnCardManager(this.context).publish('connected', false)
         this.recordDiagnostic('VPN', 'info', '启动完成')
@@ -633,6 +1018,9 @@ export default class VpnExtAbility extends VpnExtensionAbility {
       }
       try {
         await this.concord.quickSetup(initParams, setupParams)
+        if (this.anchorBypassActive && !this.manualOverridePaused && this.tunStarted) {
+          await this.concord.patchMode('direct').catch(() => {})
+        }
         this.sendCallback(remote, '')
       } catch (error) {
         this.sendCallback(remote, (error as Error)?.message ?? String(error))

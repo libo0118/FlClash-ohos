@@ -89,9 +89,15 @@ class Service {
       ObserverList<ServiceListener>();
   final StreamController<Map<String, dynamic>> _nativeLogsController =
       StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<({bool active, String anchor})>
+  _anchorBypassController =
+      StreamController<({bool active, String anchor})>.broadcast();
 
   Stream<Map<String, dynamic>> get nativeLogsStream =>
       _nativeLogsController.stream;
+
+  Stream<({bool active, String anchor})> get anchorBypassStream =>
+      _anchorBypassController.stream;
 
   int _commandRevision = 0;
   int _listener = 0;
@@ -195,6 +201,15 @@ class Service {
             _nativeLogsController.add(payload);
           }
           break;
+        case 'anchorBypass':
+          final payload = _decodeDynamicMap(call.arguments);
+          if (payload != null) {
+            _anchorBypassController.add((
+              active: payload['active'] == true,
+              anchor: payload['anchor'] as String? ?? '',
+            ));
+          }
+          break;
         default:
           throw MissingPluginException();
       }
@@ -280,6 +295,26 @@ class Service {
       return null;
     }
     return {'socketPath': socketPath, 'token': token};
+  }
+
+  Future<({bool active, String anchor})> getAnchorBypassState() async {
+    if (!system.isOhos) {
+      return (active: false, anchor: '');
+    }
+    final raw = await methodChannel.invokeMapMethod<String, Object?>(
+      'getAnchorBypassState',
+    );
+    return (
+      active: raw?['active'] == true,
+      anchor: raw?['anchor'] as String? ?? '',
+    );
+  }
+
+  Future<void> pauseAnchorBypass() async {
+    if (!system.isOhos) {
+      return;
+    }
+    await methodChannel.invokeMethod<void>('pauseAnchorBypass');
   }
 
   Future<void> setVpnCardReady(bool ready) async {

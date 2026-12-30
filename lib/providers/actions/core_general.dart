@@ -6,11 +6,13 @@ class CoreGeneralAction extends _$CoreGeneralAction {
   @override
   void build() {}
 
-  void adopt(GeneralSettings general) {
+  void adopt(GeneralSettings general, {bool preserveMode = false}) {
     final setup = ref.read(setupActionProvider.notifier);
-    if (Mode.values.asNameMap()[general.mode] case final mode?
-        when mode != ref.read(patchClashConfigProvider).mode) {
-      setup.changeMode(mode);
+    if (!preserveMode) {
+      if (Mode.values.asNameMap()[general.mode] case final mode?
+          when mode != ref.read(patchClashConfigProvider).mode) {
+        setup.changeMode(mode, userInitiated: false);
+      }
     }
     final mixedPort = general.mixedPort;
     final refusedPort = !isUsableMixedPort(mixedPort);

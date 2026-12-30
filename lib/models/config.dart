@@ -481,6 +481,11 @@ extension WindowPropsExt on WindowProps {
   Size get size => savedSize ?? defaultWindowSize;
 }
 
+const defaultUpstreamGatewayAnchors = [
+  '192.168.10.252:9090',
+  '192.168.6.252:9090',
+];
+
 @freezed
 abstract class VpnProps with _$VpnProps {
   const factory VpnProps({
@@ -492,6 +497,8 @@ abstract class VpnProps with _$VpnProps {
     @Default('') String inet4Address,
     @Default('') String inet6Address,
     @Default(defaultAccessControlProps) AccessControlProps accessControlProps,
+    @Default(true) bool autoDirectOnUpstreamGateway,
+    @Default(defaultUpstreamGatewayAnchors) List<String> upstreamGatewayAnchors,
   }) = _VpnProps;
 
   factory VpnProps.fromJson(Map<String, Object?>? json) =>

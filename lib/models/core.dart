@@ -325,6 +325,9 @@ abstract class VpnOptions with _$VpnOptions {
     @Default(0) int mtu,
     @Default('') String congestionController,
     @Default(false) bool easyTierEnabled,
+    @Default(true) bool autoDirectOnUpstreamGateway,
+    @Default([]) List<String> upstreamGatewayAnchors,
+    @Default('rule') String desiredMode,
   }) = _VpnOptions;
 
   factory VpnOptions.fromJson(Map<String, Object?> json) =>
@@ -353,6 +356,9 @@ extension VpnOptionsExt on VpnOptions {
       port: systemProxy ? port : 0,
       bypassDomain: systemProxy ? bypassDomain : const [],
       easyTierEnabled: easyTierEnabled,
+      autoDirectOnUpstreamGateway: true,
+      upstreamGatewayAnchors: const [],
+      desiredMode: 'rule',
       accessControlProps: accessControl.enable
           ? AccessControlProps(
               enable: true,

@@ -508,6 +508,14 @@ _VpnOptions _$VpnOptionsFromJson(Map<String, dynamic> json) => _VpnOptions(
   mtu: (json['mtu'] as num?)?.toInt() ?? 0,
   congestionController: json['congestionController'] as String? ?? '',
   easyTierEnabled: json['easyTierEnabled'] as bool? ?? false,
+  autoDirectOnUpstreamGateway:
+      json['autoDirectOnUpstreamGateway'] as bool? ?? true,
+  upstreamGatewayAnchors:
+      (json['upstreamGatewayAnchors'] as List<dynamic>?)
+          ?.map((e) => e as String)
+          .toList() ??
+      const [],
+  desiredMode: json['desiredMode'] as String? ?? 'rule',
 );
 
 Map<String, dynamic> _$VpnOptionsToJson(_VpnOptions instance) =>
@@ -526,6 +534,9 @@ Map<String, dynamic> _$VpnOptionsToJson(_VpnOptions instance) =>
       'mtu': instance.mtu,
       'congestionController': instance.congestionController,
       'easyTierEnabled': instance.easyTierEnabled,
+      'autoDirectOnUpstreamGateway': instance.autoDirectOnUpstreamGateway,
+      'upstreamGatewayAnchors': instance.upstreamGatewayAnchors,
+      'desiredMode': instance.desiredMode,
     };
 
 _Delay _$DelayFromJson(Map<String, dynamic> json) => _Delay(
