@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 0000000..1111111 100644
+index d81f8dc..5631f49 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -201,7 +201,7 @@ toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
@@ -12,7 +12,7 @@ index 0000000..1111111 100644
  jaq-std = { version = "3.0", default-features = false, features = ["std", "format", "log", "math", "regex", "time"] }
  jaq-json = { version = "2.0", default-features = false, features = ["std", "sync"] }
 diff --git a/bins/ohos/build.rs b/bins/ohos/build.rs
-index 0000000..1111111 100644
+index eaf642d..62db9d1 100644
 --- a/bins/ohos/build.rs
 +++ b/bins/ohos/build.rs
 @@ -4,5 +4,6 @@ fn main() {
@@ -23,10 +23,10 @@ index 0000000..1111111 100644
      }
  }
 diff --git a/bins/ohos/src/platform.rs b/bins/ohos/src/platform.rs
-index 0000000..1111111 100644
+index e68cf31..6d50715 100644
 --- a/bins/ohos/src/platform.rs
 +++ b/bins/ohos/src/platform.rs
-@@ -62,10 +62,10 @@ impl OhosPlatform {
+@@ -69,10 +69,10 @@ impl OhosPlatform {
  #[async_trait]
  impl Platform for OhosPlatform {
      fn protect(&self, socket: RawSocket) -> Protection {
@@ -41,7 +41,7 @@ index 0000000..1111111 100644
          if protected {
              Protection::Protected
          } else {
-@@ -117,12 +117,12 @@ mod tests {
+@@ -123,12 +123,12 @@ mod tests {
      #[test]
      fn protect_reaches_the_host_only_while_it_is_set_and_reports_its_answer() {
          let platform = OhosPlatform::new();
@@ -56,8 +56,348 @@ index 0000000..1111111 100644
      }
  
      #[test]
+diff --git a/crates/api/src/control/mesh.rs b/crates/api/src/control/mesh.rs
+index 98e750d..fd6ff92 100644
+--- a/crates/api/src/control/mesh.rs
++++ b/crates/api/src/control/mesh.rs
+@@ -112,6 +112,47 @@ impl Control {
+             .map(convert::mesh_ping)
+             .map_err(|err| map_control_err(params.addr, Some(timeout_ms(patience)), err))
+     }
++
++    pub(super) async fn easytier_status(
++        &self,
++        params: EasyTierStatusParams,
++    ) -> Result<EasyTierStatus, ApiError> {
++        let nodes = self
++            .engine
++            .easytier_status(params.activate)
++            .await
++            .into_iter()
++            .map(|node| EasyTierNodeStatusDto {
++                name: node.name,
++                state: match node.state {
++                    concord_common::EasyTierState::Idle => EasyTierNodeState::Idle,
++                    concord_common::EasyTierState::Starting => EasyTierNodeState::Starting,
++                    concord_common::EasyTierState::Running => EasyTierNodeState::Running,
++                    concord_common::EasyTierState::Failed => EasyTierNodeState::Failed,
++                },
++                zone: node.zone,
++                virtual_ipv4: node.virtual_ipv4,
++                hostname: node.hostname,
++                p2p_count: node.p2p_count,
++                relay_count: node.relay_count,
++                error: node.error,
++                peers: node
++                    .peers
++                    .into_iter()
++                    .map(|peer| EasyTierPeer {
++                        hostname: peer.hostname,
++                        ipv4: peer.ipv4,
++                        connection_type: peer.connection_type,
++                        cost: peer.cost,
++                        latency_ms: peer.latency_ms,
++                        protocols: peer.protocols,
++                        proxy_cidrs: peer.proxy_cidrs,
++                    })
++                    .collect(),
++            })
++            .collect();
++        Ok(EasyTierStatus { nodes })
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/common/src/lib.rs b/crates/common/src/lib.rs
+index dfd0fac..20a87c2 100644
+--- a/crates/common/src/lib.rs
++++ b/crates/common/src/lib.rs
+@@ -106,8 +106,9 @@ pub use flow::{
+ };
+ #[cfg(feature = "io")]
+ pub use outbound::{
+-    DialCx, DialEnv, Found, HostResolver, LookupIps, NodeDialer, Outbound, OutboundInfo,
+-    OutboundKind, SockOpts, SocketFactory, Underlay, arrange, candidates,
++    DialCx, DialEnv, EasyTierNodeStatus, EasyTierPeerSnapshot, EasyTierState, Found, HostResolver,
++    LookupIps, NodeDialer, Outbound, OutboundInfo, OutboundKind, SockOpts, SocketFactory, Underlay,
++    arrange, candidates,
+ };
+ #[cfg(feature = "io")]
+ pub use owned_tcp::{Guarded, OwnedTcp, TcpRead};
+diff --git a/crates/common/src/outbound.rs b/crates/common/src/outbound.rs
+index 589fa62..52e3677 100644
+--- a/crates/common/src/outbound.rs
++++ b/crates/common/src/outbound.rs
+@@ -147,6 +147,38 @@ pub struct Rematch {
+ }
+ 
+ /// What a node is configured to have the device send its traffic through.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum EasyTierState {
++    Idle,
++    Starting,
++    Running,
++    Failed,
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct EasyTierPeerSnapshot {
++    pub hostname: String,
++    pub ipv4: String,
++    pub connection_type: String,
++    pub cost: i32,
++    pub latency_ms: Option<u32>,
++    pub protocols: Vec<String>,
++    pub proxy_cidrs: Vec<String>,
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct EasyTierNodeStatus {
++    pub name: String,
++    pub state: EasyTierState,
++    pub zone: String,
++    pub virtual_ipv4: Option<String>,
++    pub hostname: String,
++    pub p2p_count: u32,
++    pub relay_count: u32,
++    pub error: Option<String>,
++    pub peers: Vec<EasyTierPeerSnapshot>,
++}
++
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Underlay<'a> {
+     /// The node itself, so its kind says whether that is direct.
+@@ -216,6 +248,11 @@ pub trait Outbound: Send + Sync + 'static {
+     async fn exchange_dns(&self, _cx: &DialCx<'_>, _query: &[u8]) -> Option<io::Result<Vec<u8>>> {
+         None
+     }
++
++    /// Read-only runtime status for `OutboundKind::EasyTier` nodes; `None` for other protocols.
++    async fn easytier_status(&self, _activate: bool) -> Option<EasyTierNodeStatus> {
++        None
++    }
+ }
+ 
+ #[derive(Clone, Debug, Default)]
+diff --git a/crates/easytier-abi/src/lib.rs b/crates/easytier-abi/src/lib.rs
+index 0ef9c03..f5ee0f2 100644
+--- a/crates/easytier-abi/src/lib.rs
++++ b/crates/easytier-abi/src/lib.rs
+@@ -9,7 +9,7 @@
+ use std::ffi::c_void;
+ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+ 
+-pub const ABI_VERSION: i32 = 1;
++pub const ABI_VERSION: i32 = 2;
+ 
+ pub const OK: i64 = 0;
+ pub const AGAIN: i64 = -1;
+@@ -227,6 +227,12 @@ pub type ReadyFn = unsafe extern "C" fn(id: i64, handle: i64, direction: i32);
+ /// `cet_dns_answer`: the answer to lookup `request`, or with `failed` not zero why there is none.
+ pub type DnsAnswerFn =
+     unsafe extern "C" fn(id: i64, request: i64, data: *const u8, len: usize, failed: i32);
++/// `cet_snapshot`: on-demand read-only JSON snapshot of running instance `id`. Writes a buffer
++/// pointer and length into `out_ptr` and `out_len` and returns [`OK`]; release with [`FreeBytesFn`].
++pub type SnapshotFn =
++    unsafe extern "C" fn(id: i64, out_ptr: *mut *mut u8, out_len: *mut usize) -> i64;
++/// `cet_free_bytes`: releases a buffer previously allocated by [`SnapshotFn`].
++pub type FreeBytesFn = unsafe extern "C" fn(ptr: *mut u8, len: usize);
+ 
+ #[cfg(test)]
+ mod tests {
+diff --git a/crates/easytier-host/src/lib.rs b/crates/easytier-host/src/lib.rs
+index ab8ac6c..109fe65 100644
+--- a/crates/easytier-host/src/lib.rs
++++ b/crates/easytier-host/src/lib.rs
+@@ -103,6 +103,8 @@ pub struct Notifier {
+     ready: abi::ReadyFn,
+     answer: abi::DnsAnswerFn,
+     send: abi::SendFn,
++    snapshot: abi::SnapshotFn,
++    free_bytes: abi::FreeBytesFn,
+ }
+ 
+ impl Notifier {
+@@ -143,6 +145,27 @@ impl Notifier {
+         // SAFETY: `text` outlives the call, and `cet_dns_answer` copies what it keeps.
+         unsafe { (self.answer)(self.id, request, text.as_ptr(), text.len(), failed) }
+     }
++
++    /// On-demand read-only JSON snapshot of the running instance, or `None` when not running.
++    pub fn snapshot(self) -> Option<String> {
++        let mut ptr: *mut u8 = std::ptr::null_mut();
++        let mut len: usize = 0;
++        // SAFETY: `ptr` and `len` are valid writable pointers; on `OK`, `cet_free_bytes` releases
++        // the returned buffer exactly once after copying its bytes.
++        let code = unsafe { (self.snapshot)(self.id, &raw mut ptr, &raw mut len) };
++        if code != abi::OK || ptr.is_null() {
++            return None;
++        }
++        let bytes = if len == 0 {
++            Vec::new()
++        } else {
++            // SAFETY: `cet_snapshot` returned `OK` with `len` readable bytes at `ptr`.
++            unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec()
++        };
++        // SAFETY: `ptr` and `len` came from `cet_snapshot` and are freed here once.
++        unsafe { (self.free_bytes)(ptr, len) };
++        String::from_utf8(bytes).ok()
++    }
+ }
+ 
+ struct Functions {
+@@ -151,6 +174,8 @@ struct Functions {
+     send: abi::SendFn,
+     ready: abi::ReadyFn,
+     answer: abi::DnsAnswerFn,
++    snapshot: abi::SnapshotFn,
++    free_bytes: abi::FreeBytesFn,
+ }
+ 
+ pub struct Library {
+@@ -187,6 +212,8 @@ impl Library {
+                 ready: self.fns.ready,
+                 answer: self.fns.answer,
+                 send: self.fns.send,
++                snapshot: self.fns.snapshot,
++                free_bytes: self.fns.free_bytes,
+             },
+         }
+     }
+diff --git a/crates/easytier-host/src/load.rs b/crates/easytier-host/src/load.rs
+index a208396..1b54e35 100644
+--- a/crates/easytier-host/src/load.rs
++++ b/crates/easytier-host/src/load.rs
+@@ -26,7 +26,7 @@ const SPEC: concord_dylib::Spec = concord_dylib::Spec {
+     memfd_name: c"concord-easytier",
+ };
+ 
+-const WHERE: &str = if cfg!(target_os = "android") {
++const WHERE: &str = if cfg!(any(target_os = "android", target_env = "ohos")) {
+     "an easytier node needs it among the app's native libraries"
+ } else {
+     "an easytier node needs it next to Concord"
+@@ -85,7 +85,7 @@ enum Platform {
+     Other,
+ }
+ 
+-const PLATFORM: Platform = if cfg!(target_os = "android") {
++const PLATFORM: Platform = if cfg!(any(target_os = "android", target_env = "ohos")) {
+     Platform::Android
+ } else if cfg!(target_os = "windows") {
+     Platform::Windows
+@@ -171,7 +171,12 @@ enum Opened {
+ fn open(path: &Path, elevated: bool) -> Result<Opened, LoadError> {
+     // SAFETY: `path` is one of `candidates`: held to the pin of the library this build was made
+     // with, named by whoever runs a debug build, or the APK's own.
+-    let lib = match unsafe { concord_dylib::open(&SPEC, path, PINNED, elevated) }? {
++    let pin = if PLATFORM == Platform::Android {
++        None
++    } else {
++        PINNED
++    };
++    let lib = match unsafe { concord_dylib::open(&SPEC, path, pin, elevated) }? {
+         concord_dylib::Opened::Loaded(lib) => lib,
+         concord_dylib::Opened::Missing(why) => return Ok(Opened::Missing(why)),
+     };
+@@ -213,6 +218,8 @@ fn bind(
+     let send = symbol("cet_send")?;
+     let ready = symbol("cet_ready")?;
+     let answer = symbol("cet_dns_answer")?;
++    let snapshot = symbol("cet_snapshot")?;
++    let free_bytes = symbol("cet_free_bytes")?;
+     // SAFETY: the ABI version matched, so each symbol has the signature `concord-easytier-abi`
+     // names for it.
+     Ok(unsafe {
+@@ -222,6 +229,8 @@ fn bind(
+             send: std::mem::transmute::<*const c_void, abi::SendFn>(send),
+             ready: std::mem::transmute::<*const c_void, abi::ReadyFn>(ready),
+             answer: std::mem::transmute::<*const c_void, abi::DnsAnswerFn>(answer),
++            snapshot: std::mem::transmute::<*const c_void, abi::SnapshotFn>(snapshot),
++            free_bytes: std::mem::transmute::<*const c_void, abi::FreeBytesFn>(free_bytes),
+         }
+     })
+ }
+diff --git a/crates/easytier-host/src/testing.rs b/crates/easytier-host/src/testing.rs
+index 89e496c..9ff98a7 100644
+--- a/crates/easytier-host/src/testing.rs
++++ b/crates/easytier-host/src/testing.rs
+@@ -33,6 +33,10 @@ impl Notifier {
+         unsafe extern "C" fn send(_: i64, _: *const *const u8, _: *const usize, _: usize) -> i64 {
+             abi::CLOSED
+         }
++        unsafe extern "C" fn snapshot(_: i64, _: *mut *mut u8, _: *mut usize) -> i64 {
++            abi::CLOSED
++        }
++        unsafe extern "C" fn free_bytes(_: *mut u8, _: usize) {}
+ 
+         let mut all = observers();
+         all.push(Arc::new(woken));
+@@ -41,6 +45,8 @@ impl Notifier {
+             ready,
+             answer,
+             send,
++            snapshot,
++            free_bytes,
+         }
+     }
+ 
+diff --git a/crates/easytier-host/src/tests.rs b/crates/easytier-host/src/tests.rs
+index 44fa70e..d703863 100644
+--- a/crates/easytier-host/src/tests.rs
++++ b/crates/easytier-host/src/tests.rs
+@@ -143,6 +143,12 @@ unsafe extern "C" fn ready(_: i64, _: i64, _: i32) {}
+ 
+ unsafe extern "C" fn answer(_: i64, _: i64, _: *const u8, _: usize, _: i32) {}
+ 
++unsafe extern "C" fn snapshot(_: i64, _: *mut *mut u8, _: *mut usize) -> i64 {
++    abi::CLOSED
++}
++
++unsafe extern "C" fn free_bytes(_: *mut u8, _: usize) {}
++
+ fn library() -> &'static Library {
+     Box::leak(Box::new(Library {
+         fns: Functions {
+@@ -151,6 +157,8 @@ fn library() -> &'static Library {
+             send,
+             ready,
+             answer,
++            snapshot,
++            free_bytes,
+         },
+         _lib: None,
+     }))
+diff --git a/crates/engine/src/engine/proxies.rs b/crates/engine/src/engine/proxies.rs
+index ca6c3b1..f619219 100644
+--- a/crates/engine/src/engine/proxies.rs
++++ b/crates/engine/src/engine/proxies.rs
+@@ -66,6 +66,23 @@ impl Engine {
+             .unwrap_or_default()
+     }
+ 
++    pub async fn easytier_status(
++        &self,
++        activate: bool,
++    ) -> Vec<concord_common::EasyTierNodeStatus> {
++        let Some(outbounds) = self.outbounds() else {
++            return Vec::new();
++        };
++        let nodes = outbounds.easytier_outbounds();
++        let mut statuses = Vec::with_capacity(nodes.len());
++        for outbound in nodes {
++            if let Some(status) = outbound.easytier_status(activate).await {
++                statuses.push(status);
++            }
++        }
++        statuses
++    }
++
+     pub async fn select(
+         self: &Arc<Self>,
+         group: &str,
 diff --git a/crates/engine/src/probe/outbound_ip.rs b/crates/engine/src/probe/outbound_ip.rs
-index 0000000..1111111 100644
+index 3d6df24..cd3841e 100644
 --- a/crates/engine/src/probe/outbound_ip.rs
 +++ b/crates/engine/src/probe/outbound_ip.rs
 @@ -236,6 +236,12 @@ impl Prober {
@@ -73,11 +413,54 @@ index 0000000..1111111 100644
              return None;
          }
          Some(OutboundIpResult {
+diff --git a/crates/group/src/outbounds.rs b/crates/group/src/outbounds.rs
+index 0b65074..11994a5 100644
+--- a/crates/group/src/outbounds.rs
++++ b/crates/group/src/outbounds.rs
+@@ -489,6 +489,38 @@ impl Outbounds {
+         self.each_leaf(|outbound| outbound.link_changed());
+     }
+ 
++    pub fn easytier_outbounds(&self) -> Vec<Arc<dyn Outbound>> {
++        let mut seen = std::collections::HashSet::new();
++        let mut out = Vec::new();
++        for name in &self.node_order {
++            if let Some(Entry::Leaf(leaf)) = self.table.get(name)
++                && leaf.info().kind == OutboundKind::EasyTier
++                && seen.insert(leaf.name().clone())
++            {
++                out.push(leaf.outbound().clone());
++            }
++        }
++        for entry in self.table.values() {
++            if let Entry::Leaf(leaf) = entry
++                && leaf.info().kind == OutboundKind::EasyTier
++                && seen.insert(leaf.name().clone())
++            {
++                out.push(leaf.outbound().clone());
++            }
++        }
++        for provider in &self.providers {
++            for item in provider.nodes().items() {
++                if let Item::Live(Node::Leaf(leaf)) = item
++                    && leaf.info().kind == OutboundKind::EasyTier
++                    && seen.insert(leaf.name().clone())
++                {
++                    out.push(leaf.outbound().clone());
++                }
++            }
++        }
++        out
++    }
++
+     fn each_leaf(&self, mut visit: impl FnMut(&dyn Outbound)) {
+         for entry in self.table.values() {
+             if let Entry::Leaf(leaf) = entry {
 diff --git a/crates/group/src/urltest.rs b/crates/group/src/urltest.rs
-index 0000000..1111111 100644
+index 946b9b9..1642516 100644
 --- a/crates/group/src/urltest.rs
 +++ b/crates/group/src/urltest.rs
-@@ -137,8 +137,17 @@ impl Outbounds {
+@@ -136,8 +136,17 @@ impl Outbounds {
                  ProbeResult::Completed { delay, matched },
                  Outcome::Millis(delay),
              ),
@@ -97,45 +480,338 @@ index 0000000..1111111 100644
          };
          let events = &self.shared.events;
          let event = events.enabled().then(|| {
-diff --git a/crates/easytier-host/src/load.rs b/crates/easytier-host/src/load.rs
-index 0000000..1111111 100644
---- a/crates/easytier-host/src/load.rs
-+++ b/crates/easytier-host/src/load.rs
-@@ -25,7 +25,7 @@ const SPEC: concord_dylib::Spec = concord_dylib::Spec {
-     memfd_name: c"concord-easytier",
- };
+diff --git a/crates/proto/src/registry.rs b/crates/proto/src/registry.rs
+index b3bd326..10a1415 100644
+--- a/crates/proto/src/registry.rs
++++ b/crates/proto/src/registry.rs
+@@ -198,6 +198,7 @@ macro_rules! with_methods {
+             { kind: unary, fun: mesh_logout, name: "mesh.logout", exec: Serial, params: $crate::types::MeshParams, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: mesh_login, name: "mesh.login", exec: Serial, params: $crate::types::MeshParams, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: mesh_ping, name: "mesh.ping", exec: Concurrent, params: $crate::types::MeshPingParams, result: $crate::types::MeshPingResult, event: (), policy: None, cap: None }
++            { kind: unary, fun: easytier_status, name: "easytier.status", exec: Concurrent, params: $crate::types::EasyTierStatusParams, result: $crate::types::EasyTierStatus, event: (), policy: None, cap: None }
  
--const WHERE: &str = if cfg!(target_os = "android") {
-+const WHERE: &str = if cfg!(any(target_os = "android", target_env = "ohos")) {
-     "an easytier node needs it among the app's native libraries"
- } else {
-     "an easytier node needs it next to Concord"
-@@ -84,7 +84,7 @@ enum Platform {
-     Other,
+             { kind: unary, fun: probe_outbound_ip, name: "probe.outboundIp", exec: Concurrent, params: $crate::types::OutboundIpParams, result: $crate::types::OutboundIp, event: (), policy: None, cap: None }
+             { kind: unary, fun: probe_services, name: "probe.services", exec: Concurrent, params: $crate::types::ServicesParams, result: $crate::types::ServiceList, event: (), policy: None, cap: None }
+diff --git a/crates/proto/src/types/mesh.rs b/crates/proto/src/types/mesh.rs
+index 47adb3d..0d6ee7a 100644
+--- a/crates/proto/src/types/mesh.rs
++++ b/crates/proto/src/types/mesh.rs
+@@ -121,3 +121,48 @@ dto! {
+         pub via: String,
+     }
+ }
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
++#[serde(rename_all = "camelCase")]
++pub enum EasyTierNodeState {
++    Idle,
++    Starting,
++    Running,
++    Failed,
++}
++
++dto! {
++    pub struct EasyTierStatusParams {
++        #[serde(default)]
++        pub activate: bool,
++    }
++
++    pub struct EasyTierPeer {
++        pub hostname: String,
++        pub ipv4: String,
++        pub connection_type: String,
++        pub cost: i32,
++        #[serde(default)]
++        pub latency_ms: Option<u32>,
++        pub protocols: Vec<String>,
++        pub proxy_cidrs: Vec<String>,
++    }
++
++    pub struct EasyTierNodeStatusDto {
++        pub name: String,
++        pub state: EasyTierNodeState,
++        pub zone: String,
++        #[serde(default)]
++        pub virtual_ipv4: Option<String>,
++        pub hostname: String,
++        pub p2p_count: u32,
++        pub relay_count: u32,
++        #[serde(default)]
++        pub error: Option<String>,
++        pub peers: Vec<EasyTierPeer>,
++    }
++
++    pub struct EasyTierStatus {
++        pub nodes: Vec<EasyTierNodeStatusDto>,
++    }
++}
+diff --git a/crates/proxy/src/easytier/generation.rs b/crates/proxy/src/easytier/generation.rs
+index 4a8dba9..b7ef443 100644
+--- a/crates/proxy/src/easytier/generation.rs
++++ b/crates/proxy/src/easytier/generation.rs
+@@ -120,6 +120,24 @@ impl Generation {
+         read(&self.live).is_some()
+     }
+ 
++    pub(super) fn current_ipv4(&self) -> Option<Ipv4Addr> {
++        read(&self.live)
++            .as_ref()
++            .and_then(|live| *live.address.borrow())
++    }
++
++    pub(super) async fn snapshot_json(&self) -> Option<String> {
++        if !self.is_live() {
++            return None;
++        }
++        let notifier = self.notifier;
++        self.tasks
++            .spawn_blocking(move || notifier.snapshot())
++            .await
++            .ok()
++            .flatten()
++    }
++
+     pub(super) fn attach(self: &Arc<Self>, recv: StackRecv) {
+         let live = read(&self.live);
+         let Some(live) = live.as_ref() else { return };
+diff --git a/crates/proxy/src/easytier/lifecycle.rs b/crates/proxy/src/easytier/lifecycle.rs
+index 051df03..43feb1a 100644
+--- a/crates/proxy/src/easytier/lifecycle.rs
++++ b/crates/proxy/src/easytier/lifecycle.rs
+@@ -60,6 +60,13 @@ impl Spec {
+     }
  }
  
--const PLATFORM: Platform = if cfg!(target_os = "android") {
-+const PLATFORM: Platform = if cfg!(any(target_os = "android", target_env = "ohos")) {
-     Platform::Android
- } else if cfg!(target_os = "windows") {
-     Platform::Windows
-@@ -163,7 +163,12 @@ enum Opened {
- fn open(path: &Path, elevated: bool) -> Result<Opened, LoadError> {
-     // SAFETY: `path` is one of `candidates`: held to the pin of the library this build was made
-     // with, named by whoever runs a debug build, or the APK's own.
--    let lib = match unsafe { concord_dylib::open(&SPEC, path, PINNED, elevated) }? {
-+    let pin = if PLATFORM == Platform::Android {
-+        None
-+    } else {
-+        PINNED
-+    };
-+    let lib = match unsafe { concord_dylib::open(&SPEC, path, pin, elevated) }? {
-         concord_dylib::Opened::Loaded(lib) => lib,
-         concord_dylib::Opened::Missing(why) => return Ok(Opened::Missing(why)),
-     };
++pub(super) enum RunState {
++    Idle,
++    Starting,
++    Running(Arc<Generation>),
++    Failed(String),
++}
++
+ #[derive(Clone)]
+ enum State {
+     Starting,
+@@ -134,6 +141,33 @@ impl Runs {
+             self.0.relink.notify_one();
+         }
+     }
++
++    /// Inspects current run state. When `activate` is `false` and the node has not been started,
++    /// returns [`RunState::Idle`] immediately without loading `libconcord_easytier` or spawning.
++    pub(super) async fn status(&self, activate: bool) -> RunState {
++        let shared = &self.0;
++        if !shared.started.load(Ordering::Acquire) {
++            if !activate {
++                return RunState::Idle;
++            }
++            if !shared.started.swap(true, Ordering::AcqRel) {
++                shared.spec.tasks.spawn_to_end(run(shared.clone()));
++            }
++        }
++        if activate && matches!(&*shared.state.borrow(), State::Starting) {
++            let mut state = shared.state.subscribe();
++            let _ = timeout(
++                Duration::from_millis(1500),
++                state.wait_for(|s| !matches!(s, State::Starting)),
++            )
++            .await;
++        }
++        match shared.state.borrow().clone() {
++            State::Starting => RunState::Starting,
++            State::Up(generation) => RunState::Running(generation),
++            State::Down(why) | State::Broken(why) => RunState::Failed(why.to_string()),
++        }
++    }
+ }
+ 
+ enum Outcome {
+diff --git a/crates/proxy/src/easytier/mod.rs b/crates/proxy/src/easytier/mod.rs
+index 7cbbc02..117c7e9 100644
+--- a/crates/proxy/src/easytier/mod.rs
++++ b/crates/proxy/src/easytier/mod.rs
+@@ -19,14 +19,14 @@ use std::sync::Arc;
+ 
+ use async_trait::async_trait;
+ use concord_common::{
+-    Address, BoxStream, DialCx, HostResolver, Initiator, IpVersion, Outbound, OutboundInfo,
+-    OutboundKind, PacketSession, UdpIp,
++    Address, BoxStream, DialCx, EasyTierNodeStatus, EasyTierPeerSnapshot, EasyTierState,
++    HostResolver, Initiator, IpVersion, Outbound, OutboundInfo, OutboundKind, PacketSession, UdpIp,
+ };
+ use concord_config::proxy::{EasyTierOpts, ProxyDef};
+ use tokio::time::timeout;
+ 
+ use self::generation::Generation;
+-use self::lifecycle::{Runs, Spec};
++use self::lifecycle::{RunState, Runs, Spec};
+ use crate::ctx::{BuildCtx, BuildError};
+ use crate::node::Egress;
+ use crate::stack::{Congestion, IpStream, SessionTunnel, StackSession};
+@@ -43,6 +43,7 @@ fn unspecified(v6: bool) -> SocketAddr {
+ struct EasyTier {
+     info: OutboundInfo,
+     zone: Arc<str>,
++    hostname: Arc<str>,
+     runs: Runs,
+ }
+ 
+@@ -185,6 +186,144 @@ impl Outbound for EasyTier {
+                 .map_err(|err| io::Error::other(format!("can't resolve ip: {err}"))),
+         )
+     }
++
++    async fn easytier_status(&self, activate: bool) -> Option<EasyTierNodeStatus> {
++        let name = self.info.name.to_string();
++        let zone = self.zone.to_string();
++        let fallback_hostname = self.hostname.to_string();
++        match self.runs.status(activate).await {
++            RunState::Idle => Some(EasyTierNodeStatus {
++                name,
++                state: EasyTierState::Idle,
++                zone,
++                virtual_ipv4: None,
++                hostname: fallback_hostname,
++                p2p_count: 0,
++                relay_count: 0,
++                error: None,
++                peers: Vec::new(),
++            }),
++            RunState::Starting => Some(EasyTierNodeStatus {
++                name,
++                state: EasyTierState::Starting,
++                zone,
++                virtual_ipv4: None,
++                hostname: fallback_hostname,
++                p2p_count: 0,
++                relay_count: 0,
++                error: None,
++                peers: Vec::new(),
++            }),
++            RunState::Failed(err) => Some(EasyTierNodeStatus {
++                name,
++                state: EasyTierState::Failed,
++                zone,
++                virtual_ipv4: None,
++                hostname: fallback_hostname,
++                p2p_count: 0,
++                relay_count: 0,
++                error: Some(err),
++                peers: Vec::new(),
++            }),
++            RunState::Running(generation) => {
++                let raw = generation.snapshot_json().await;
++                let parsed = raw
++                    .as_deref()
++                    .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
++                let virtual_ipv4 = parsed
++                    .as_ref()
++                    .and_then(|val| val.get("virtualIpv4"))
++                    .and_then(|val| val.as_str())
++                    .filter(|s| !s.is_empty())
++                    .map(ToString::to_string)
++                    .or_else(|| generation.current_ipv4().map(|ip| ip.to_string()));
++                let hostname = parsed
++                    .as_ref()
++                    .and_then(|val| val.get("hostname"))
++                    .and_then(|val| val.as_str())
++                    .filter(|s| !s.is_empty())
++                    .map(ToString::to_string)
++                    .unwrap_or(fallback_hostname);
++                let mut peers = Vec::new();
++                if let Some(items) = parsed
++                    .as_ref()
++                    .and_then(|val| val.get("peers"))
++                    .and_then(|val| val.as_array())
++                {
++                    for item in items {
++                        let Some(ipv4) = item.get("ipv4").and_then(|v| v.as_str()) else {
++                            continue;
++                        };
++                        let peer_hostname = item
++                            .get("hostname")
++                            .and_then(|v| v.as_str())
++                            .unwrap_or_default()
++                            .to_string();
++                        let connection_type = item
++                            .get("connectionType")
++                            .and_then(|v| v.as_str())
++                            .unwrap_or("relay")
++                            .to_string();
++                        let cost = item
++                            .get("cost")
++                            .and_then(|v| v.as_i64())
++                            .and_then(|v| i32::try_from(v).ok())
++                            .unwrap_or(0);
++                        let latency_ms = item
++                            .get("latencyMs")
++                            .and_then(|v| v.as_u64())
++                            .and_then(|v| u32::try_from(v).ok());
++                        let protocols = item
++                            .get("protocols")
++                            .and_then(|v| v.as_array())
++                            .map(|arr| {
++                                arr.iter()
++                                    .filter_map(|v| v.as_str().map(ToString::to_string))
++                                    .collect()
++                            })
++                            .unwrap_or_default();
++                        let proxy_cidrs = item
++                            .get("proxyCidrs")
++                            .and_then(|v| v.as_array())
++                            .map(|arr| {
++                                arr.iter()
++                                    .filter_map(|v| v.as_str().map(ToString::to_string))
++                                    .collect()
++                            })
++                            .unwrap_or_default();
++                        peers.push(EasyTierPeerSnapshot {
++                            hostname: peer_hostname,
++                            ipv4: ipv4.to_string(),
++                            connection_type,
++                            cost,
++                            latency_ms,
++                            protocols,
++                            proxy_cidrs,
++                        });
++                    }
++                }
++                let p2p_count = u32::try_from(
++                    peers.iter().filter(|p| p.connection_type == "direct").count(),
++                )
++                .unwrap_or(u32::MAX);
++                let relay_count = u32::try_from(
++                    peers.iter().filter(|p| p.connection_type != "direct").count(),
++                )
++                .unwrap_or(u32::MAX);
++                Some(EasyTierNodeStatus {
++                    name,
++                    state: EasyTierState::Running,
++                    zone,
++                    virtual_ipv4,
++                    hostname,
++                    p2p_count,
++                    relay_count,
++                    error: None,
++                    peers,
++                })
++            }
++        }
++    }
+ }
+ 
+ struct Udp {
+@@ -243,6 +382,7 @@ pub(crate) fn build(
+             ..info
+         },
+         zone: Arc::from(overlay::zone(&opts.tld_dns_zone)),
++        hostname: Arc::from(opts.hostname.as_str()),
+         runs: Runs::new(spec(opts, instance_name, egress, state, ctx)),
+     }))
+ }
 diff --git a/plugins/easytier/build.rs b/plugins/easytier/build.rs
 new file mode 100644
-index 0000000..1111111
+index 0000000..3e69711
 --- /dev/null
 +++ b/plugins/easytier/build.rs
 @@ -0,0 +1,7 @@
@@ -146,39 +822,20 @@ index 0000000..1111111
 +        println!("cargo:rustc-cdylib-link-arg=-Wl,--exclude-libs,ALL");
 +    }
 +}
-diff --git a/plugins/easytier/src/lib.rs b/plugins/easytier/src/lib.rs
-index 0000000..1111111 100644
---- a/plugins/easytier/src/lib.rs
-+++ b/plugins/easytier/src/lib.rs
-@@ -43,10 +43,19 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime, String> {
-     static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
-     RUNTIME
-         .get_or_init(|| {
--            tokio::runtime::Builder::new_multi_thread()
--                .thread_name("concord-easytier")
--                .enable_all()
--                .build()
-+            let mut builder = tokio::runtime::Builder::new_multi_thread();
-+            builder.thread_name("concord-easytier").enable_all();
-+            #[cfg(any(target_os = "android", target_env = "ohos"))]
-+            {
-+                let workers = std::env::var("CONCORD_EASYTIER_WORKERS")
-+                    .ok()
-+                    .and_then(|v| v.parse::<usize>().ok())
-+                    .filter(|&n| n > 0)
-+                    .unwrap_or(2);
-+                builder.worker_threads(workers);
-+            }
-+            builder
-+                .build()
-                 .map_err(|err| format!("the EasyTier runtime could not start: {err}"))
-         })
-         .as_ref()
 diff --git a/plugins/easytier/src/instance.rs b/plugins/easytier/src/instance.rs
-index 0000000..1111111 100644
+index 56e60c5..2cf0f71 100644
 --- a/plugins/easytier/src/instance.rs
 +++ b/plugins/easytier/src/instance.rs
-@@ -29,8 +29,13 @@ type Inner = CoreInstance<ConnectorHostAdapter<Host, Environment>>;
+@@ -1,6 +1,6 @@
+ //! One easytier-core instance in TUN mode, with Concord's user-space stack as its device.
+ 
+-use std::collections::VecDeque;
++use std::collections::{HashMap, VecDeque};
+ use std::fmt::Write as _;
+ use std::net::Ipv4Addr;
+ use std::sync::{Arc, Mutex};
+@@ -28,9 +28,14 @@ type Inner = CoreInstance<ConnectorHostAdapter<Host, Environment>>;
+ /// As many packets as easytier-core queues toward its host (`host/packet.rs`).
  const PACKET_QUEUE: usize = 128;
  
 -/// How often the route table is compared with what Concord last got; easytier-core raises no
@@ -195,7 +852,202 @@ index 0000000..1111111 100644
  
  #[derive(Clone)]
  struct Tasks {
-@@ -187,22 +192,33 @@ async fn run(core: Arc<Core>, instance: Arc<Inner>, tasks: Tasks) {
+@@ -180,6 +185,193 @@ impl Instance {
+         self.tasks.runtime.block_on(self.inner.stop());
+         self.tasks.abort();
+     }
++
++    /// On-demand read-only JSON snapshot of the running node and its peers.
++    /// Not to be called on a runtime thread.
++    pub(crate) fn snapshot_json(&self) -> String {
++        let inner = self.inner.clone();
++        self.tasks
++            .runtime
++            .block_on(async move {
++                let Ok(res) = tokio::time::timeout(
++                    Duration::from_secs(2),
++                    collect_snapshot(&inner),
++                )
++                .await
++                else {
++                    return r#"{"virtualIpv4":null,"hostname":"","peers":[]}"#.to_string();
++                };
++                res
++            })
++    }
++}
++
++async fn collect_snapshot(instance: &Arc<Inner>) -> String {
++    let own = instance.node_snapshot().await;
++    let routes = instance.route_snapshots().await;
++    let peer_snaps = instance.peer_snapshots().await;
++
++    let peer_map: HashMap<u32, &_> = peer_snaps.iter().map(|snap| (snap.peer_id, snap)).collect();
++    let virtual_ipv4 = own.ipv4_addr.map(|inet| inet.address().to_string());
++
++    struct PeerRow {
++        hostname: String,
++        ipv4: String,
++        direct: bool,
++        cost: i32,
++        latency_ms: Option<u32>,
++        protocols: Vec<String>,
++        proxy_cidrs: Vec<String>,
++    }
++
++    let mut rows = Vec::new();
++    for route in routes {
++        if route.peer_id == own.peer_id {
++            continue;
++        }
++        if route
++            .feature_flag
++            .as_ref()
++            .is_some_and(|flag| flag.is_public_server)
++        {
++            continue;
++        }
++        let Some(addr) = route
++            .ipv4_addr
++            .as_ref()
++            .and_then(|inet| inet.address.as_ref())
++        else {
++            continue;
++        };
++        let ipv4 = Ipv4Addr::from(addr.addr).to_string();
++        let direct = route.cost == 1;
++
++        let direct_snap = peer_map.get(&route.peer_id).copied();
++        let conn_snap = direct_snap.or_else(|| peer_map.get(&route.next_hop_peer_id).copied());
++
++        let mut latency_ms = direct_snap.and_then(|snap| {
++            let default_id = snap.default_conn_id.as_ref().map(ToString::to_string);
++            let mut best_us = u64::MAX;
++            for conn in &snap.conns {
++                if conn.is_closed {
++                    continue;
++                }
++                let Some(stats) = &conn.stats else {
++                    continue;
++                };
++                if default_id.as_deref() == Some(conn.conn_id.as_str()) {
++                    return Some(((stats.latency_us + 500) / 1000).min(u64::from(u32::MAX)) as u32);
++                }
++                best_us = best_us.min(stats.latency_us);
++            }
++            if best_us == u64::MAX {
++                None
++            } else {
++                Some(((best_us + 500) / 1000).min(u64::from(u32::MAX)) as u32)
++            }
++        });
++        if latency_ms.is_none() {
++            latency_ms = route
++                .path_latency_latency_first
++                .filter(|&ms| ms > 0)
++                .and_then(|ms| u32::try_from(ms).ok());
++        }
++
++        let mut protocols = Vec::new();
++        if let Some(snap) = conn_snap {
++            for conn in &snap.conns {
++                if conn.is_closed {
++                    continue;
++                }
++                if let Some(tunnel) = &conn.tunnel
++                    && !tunnel.tunnel_type.is_empty()
++                    && !protocols.iter().any(|p| p == &tunnel.tunnel_type)
++                {
++                    protocols.push(tunnel.tunnel_type.clone());
++                }
++            }
++        }
++
++        rows.push(PeerRow {
++            hostname: route.hostname,
++            ipv4,
++            direct,
++            cost: route.cost,
++            latency_ms,
++            protocols,
++            proxy_cidrs: route.proxy_cidrs,
++        });
++    }
++
++    rows.sort_by(|a, b| {
++        b.direct
++            .cmp(&a.direct)
++            .then_with(|| a.ipv4.cmp(&b.ipv4))
++            .then_with(|| a.hostname.cmp(&b.hostname))
++    });
++
++    let mut out = String::with_capacity(256);
++    out.push_str("{\"virtualIpv4\":");
++    match virtual_ipv4 {
++        Some(ip) => push_json_str(&mut out, &ip),
++        None => out.push_str("null"),
++    }
++    out.push_str(",\"hostname\":");
++    push_json_str(&mut out, &own.hostname);
++    out.push_str(",\"peers\":[");
++    for (idx, row) in rows.iter().enumerate() {
++        if idx > 0 {
++            out.push(',');
++        }
++        out.push_str("{\"hostname\":");
++        push_json_str(&mut out, &row.hostname);
++        out.push_str(",\"ipv4\":");
++        push_json_str(&mut out, &row.ipv4);
++        out.push_str(",\"connectionType\":");
++        out.push_str(if row.direct { "\"direct\"" } else { "\"relay\"" });
++        let _ = write!(out, ",\"cost\":{},\"latencyMs\":", row.cost);
++        match row.latency_ms {
++            Some(ms) => {
++                let _ = write!(out, "{ms}");
++            }
++            None => out.push_str("null"),
++        }
++        out.push_str(",\"protocols\":[");
++        for (pidx, proto) in row.protocols.iter().enumerate() {
++            if pidx > 0 {
++                out.push(',');
++            }
++            push_json_str(&mut out, proto);
++        }
++        out.push_str("],\"proxyCidrs\":[");
++        for (cidx, cidr) in row.proxy_cidrs.iter().enumerate() {
++            if cidx > 0 {
++                out.push(',');
++            }
++            push_json_str(&mut out, cidr);
++        }
++        out.push_str("]}");
++    }
++    out.push_str("]}");
++    out
++}
++
++fn push_json_str(out: &mut String, text: &str) {
++    out.push('"');
++    for ch in text.chars() {
++        match ch {
++            '"' => out.push_str("\\\""),
++            '\\' => out.push_str("\\\\"),
++            '\n' => out.push_str("\\n"),
++            '\r' => out.push_str("\\r"),
++            '\t' => out.push_str("\\t"),
++            c if (c as u32) < 0x20 => {
++                let _ = write!(out, "\\u{:04x}", c as u32);
++            }
++            c => out.push(c),
++        }
++    }
++    out.push('"');
+ }
+ 
+ async fn run(core: Arc<Core>, instance: Arc<Inner>, tasks: Tasks) {
+@@ -195,10 +387,9 @@ async fn run(core: Arc<Core>, instance: Arc<Inner>, tasks: Tasks) {
+ 
  async fn report_peers(core: Arc<Core>, instance: Arc<Inner>) {
      let mut reported = String::new();
 -    let mut tick = tokio::time::interval(PEERS_INTERVAL);
@@ -207,10 +1059,7 @@ index 0000000..1111111 100644
          let own = instance.node_snapshot().await;
          let mut peers = String::new();
          if let Some(inet) = own.ipv4_addr {
-             line(&mut peers, inet.address(), &own.hostname);
-         }
-         for route in instance.route_snapshots().await {
-             if let Some(addr) = route.ipv4_addr.and_then(|inet| inet.address) {
+@@ -209,10 +400,22 @@ async fn report_peers(core: Arc<Core>, instance: Arc<Inner>) {
                  line(&mut peers, Ipv4Addr::from(addr.addr), &route.hostname);
              }
          }
@@ -233,3 +1082,94 @@ index 0000000..1111111 100644
 +        tokio::time::sleep(delay).await;
      }
  }
+ 
+diff --git a/plugins/easytier/src/lib.rs b/plugins/easytier/src/lib.rs
+index 086fcb7..12b499f 100644
+--- a/plugins/easytier/src/lib.rs
++++ b/plugins/easytier/src/lib.rs
+@@ -43,9 +43,18 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime, String> {
+     static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+     RUNTIME
+         .get_or_init(|| {
+-            tokio::runtime::Builder::new_multi_thread()
+-                .thread_name("concord-easytier")
+-                .enable_all()
++            let mut builder = tokio::runtime::Builder::new_multi_thread();
++            builder.thread_name("concord-easytier").enable_all();
++            #[cfg(any(target_os = "android", target_env = "ohos"))]
++            {
++                let workers = std::env::var("CONCORD_EASYTIER_WORKERS")
++                    .ok()
++                    .and_then(|v| v.parse::<usize>().ok())
++                    .filter(|&n| n > 0)
++                    .unwrap_or(2);
++                builder.worker_threads(workers);
++            }
++            builder
+                 .build()
+                 .map_err(|err| format!("the EasyTier runtime could not start: {err}"))
+         })
+@@ -210,9 +219,63 @@ pub unsafe extern "C" fn cet_dns_answer(
+     });
+ }
+ 
++/// # Safety
++///
++/// `out_ptr` and `out_len` must be valid writable pointers. On [`abi::OK`], the caller must free
++/// the returned buffer once via [`cet_free_bytes`].
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cet_snapshot(
++    id: i64,
++    out_ptr: *mut *mut u8,
++    out_len: *mut usize,
++) -> i64 {
++    if out_ptr.is_null() || out_len.is_null() {
++        return abi::FAILED;
++    }
++    let result = catch_unwind(|| {
++        let Some(running) = find(id) else {
++            return Err(abi::CLOSED);
++        };
++        let json = running.instance.snapshot_json();
++        let boxed: Box<[u8]> = json.into_bytes().into_boxed_slice();
++        let len = boxed.len();
++        let ptr = Box::into_raw(boxed) as *mut u8;
++        Ok((ptr, len))
++    });
++    match result {
++        Ok(Ok((ptr, len))) => {
++            // SAFETY: the caller's contract above.
++            unsafe {
++                *out_ptr = ptr;
++                *out_len = len;
++            }
++            abi::OK
++        }
++        Ok(Err(code)) => code,
++        Err(_) => abi::FAILED,
++    }
++}
++
++/// # Safety
++///
++/// `ptr` and `len` must have come from a successful [`cet_snapshot`] call and be freed once.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cet_free_bytes(ptr: *mut u8, len: usize) {
++    if ptr.is_null() {
++        return;
++    }
++    let _ = catch_unwind(|| {
++        // SAFETY: `ptr` and `len` came from `Box::<[u8]>::into_raw` in `cet_snapshot`.
++        let slice = std::ptr::slice_from_raw_parts_mut(ptr, len);
++        let _ = unsafe { Box::from_raw(slice) };
++    });
++}
++
+ const _: abi::AbiVersionFn = cet_abi_version;
+ const _: abi::StartFn = cet_start;
+ const _: abi::StopFn = cet_stop;
+ const _: abi::SendFn = cet_send;
+ const _: abi::ReadyFn = cet_ready;
+ const _: abi::DnsAnswerFn = cet_dns_answer;
++const _: abi::SnapshotFn = cet_snapshot;
++const _: abi::FreeBytesFn = cet_free_bytes;

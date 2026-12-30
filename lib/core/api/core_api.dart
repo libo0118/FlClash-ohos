@@ -415,4 +415,6 @@ abstract interface class CoreApi {
   Future<JsonMap> mitmModuleStatus();
 
   Future<void> fetchMitmModule({String? name});
+
+  Future<EasyTierStatusSnapshot> getEasyTierStatus({bool activate = false});
 }

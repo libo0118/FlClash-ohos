@@ -107,9 +107,6 @@ _AppSettingProps _$AppSettingPropsFromJson(
       : RequestsViewProps.fromJson(
           json['requestsView'] as Map<String, dynamic>,
         ),
-  easyTier: json['easyTier'] == null
-      ? const EasyTierProps()
-      : EasyTierProps.fromJson(json['easyTier'] as Map<String, dynamic>),
 );
 
 Map<String, dynamic> _$AppSettingPropsToJson(_AppSettingProps instance) =>
@@ -156,7 +153,6 @@ Map<String, dynamic> _$AppSettingPropsToJson(_AppSettingProps instance) =>
       'tableColumnWidths': instance.tableColumnWidths,
       'usagePeriod': _$UsagePeriodEnumMap[instance.usagePeriod]!,
       'requestsView': instance.requestsView,
-      'easyTier': instance.easyTier,
     };
 
 const _$StatusCardStyleEnumMap = {
@@ -206,52 +202,6 @@ const _$DashboardWidgetEnumMap = {
   DashboardWidget.usageToday: 'usageToday',
   DashboardWidget.easyTier: 'easyTier',
 };
-
-_EasyTierProps _$EasyTierPropsFromJson(Map<String, dynamic> json) =>
-    _EasyTierProps(
-      enable: json['enable'] as bool? ?? false,
-      ipv6: json['ipv6'] as bool? ?? false,
-      networkName: json['networkName'] as String? ?? '',
-      networkSecret: json['networkSecret'] as String? ?? '',
-      peerUrls:
-          (json['peerUrls'] as List<dynamic>?)
-              ?.map((e) => e as String)
-              .toList() ??
-          const [],
-      cidrs:
-          (json['cidrs'] as List<dynamic>?)?.map((e) => e as String).toList() ??
-          const [],
-      hostname: json['hostname'] as String? ?? '',
-      ipv4: json['ipv4'] as String? ?? '',
-      dialerProxy: json['dialerProxy'] as String? ?? '',
-      tldDnsZone: json['tldDnsZone'] as String? ?? 'et.net',
-      latencyFirst: json['latencyFirst'] as bool? ?? false,
-      disableP2p: json['disableP2p'] as bool? ?? false,
-      privateMode: json['privateMode'] as bool? ?? false,
-      exitNodes:
-          (json['exitNodes'] as List<dynamic>?)
-              ?.map((e) => e as String)
-              .toList() ??
-          const [],
-    );
-
-Map<String, dynamic> _$EasyTierPropsToJson(_EasyTierProps instance) =>
-    <String, dynamic>{
-      'enable': instance.enable,
-      'ipv6': instance.ipv6,
-      'networkName': instance.networkName,
-      'networkSecret': instance.networkSecret,
-      'peerUrls': instance.peerUrls,
-      'cidrs': instance.cidrs,
-      'hostname': instance.hostname,
-      'ipv4': instance.ipv4,
-      'dialerProxy': instance.dialerProxy,
-      'tldDnsZone': instance.tldDnsZone,
-      'latencyFirst': instance.latencyFirst,
-      'disableP2p': instance.disableP2p,
-      'privateMode': instance.privateMode,
-      'exitNodes': instance.exitNodes,
-    };
 
 _RequestsViewProps _$RequestsViewPropsFromJson(Map<String, dynamic> json) =>
     _RequestsViewProps(

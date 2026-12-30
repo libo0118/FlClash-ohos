@@ -481,10 +481,13 @@ jobs:
             echo "=== $lib ==="
             ls -lh "$f"
           done
-          "$NM_BIN" -D --defined-only "$tmp_hap/libs/arm64-v8a/libconcord_easytier.so" | grep -q 'cet_abi_version' || {
-            echo "::error::libconcord_easytier.so inside $hap_path does not export cet_abi_version!"
-            exit 1
-          }
+          easytier_syms="$("$NM_BIN" -D --defined-only "$tmp_hap/libs/arm64-v8a/libconcord_easytier.so")"
+          for sym in cet_abi_version cet_snapshot cet_free_bytes; do
+            echo "$easytier_syms" | grep -qE "[[:space:]]${sym}\$" || {
+              echo "::error::libconcord_easytier.so inside $hap_path does not export $sym!"
+              exit 1
+            }
+          done
           # DoNativeStrip strips debug_info inside the HAP, so verify the preserved GNU BuildID instead of raw file SHA-256.
           sqlite_notes="$("$READELF_BIN" -n "$tmp_hap/libs/arm64-v8a/libsqlite3.so")"
           echo "$sqlite_notes"

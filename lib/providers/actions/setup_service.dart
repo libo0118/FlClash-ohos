@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/common/easytier.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/service.dart';
@@ -93,16 +92,10 @@ final class AndroidRun {
             return;
           }
           _lastFailure = next.intent;
-          final raw = [
+          final message = [
             next.failure!.label,
             ?next.failureMessage,
           ].join('\n');
-          final message = system.isOhos
-              ? redactEasyTierSecret(
-                  raw,
-                  _ref.read(appSettingProvider).easyTier.networkSecret,
-                )
-              : raw;
           dialogs.showBanner(message, level: BannerLevel.error);
         }),
       );
@@ -247,7 +240,6 @@ final class AndroidRun {
       }
       if (system.isOhos && _ref.mounted) {
         _ref.invalidate(ohosVpnRunningProvider);
-        _ref.read(setupActionProvider.notifier).resumeEasyTierRouteRefresh();
       }
     } finally {
       if (restart != null && current() && run.phase == restart) {

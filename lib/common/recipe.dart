@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:collection/collection.dart';
-import 'package:fl_clash/common/easytier.dart' as easytier;
 import 'package:fl_clash/common/mitm_module_file.dart';
 import 'package:fl_clash/common/mitm_network.dart';
 import 'package:fl_clash/common/path.dart';
@@ -222,10 +221,6 @@ final class PatchInputs {
     this.exitTargets = const {},
     this.mitmModules = const [],
     this.tailscale = defaultTailscale,
-    this.easyTier = const EasyTierProps(),
-    this.easyTierLearnedCidrs = const [],
-    this.easyTierBlockedCidrs = const [],
-    this.easyTierProxyName = easytier.easyTierProxyName,
   });
 
   final PatchClashConfig patchConfig;
@@ -241,10 +236,6 @@ final class PatchInputs {
   final Map<String, String> exitTargets;
   final List<MitmModuleSource> mitmModules;
   final Tailscale tailscale;
-  final EasyTierProps easyTier;
-  final List<String> easyTierLearnedCidrs;
-  final List<String> easyTierBlockedCidrs;
-  final String easyTierProxyName;
 }
 
 List<PatchEntry> recipePatchOf(PatchInputs data) {
@@ -270,7 +261,6 @@ List<PatchEntry> recipePatchOf(PatchInputs data) {
     ..._dnsAndNtpEntries(data),
     ..._ruleEntries(data),
     ..._meshEntries(data),
-    ..._easyTierEntries(data),
   ];
 }
 
@@ -332,10 +322,7 @@ Iterable<PatchEntry> _generalEntries(PatchInputs data, String os) {
       ['find-process-mode'],
       isOhos ? 'off' : config.findProcessMode.name,
     ),
-    PatchEntry.replace(
-      ['mode'],
-      data.easyTier.enable ? Mode.rule.name : config.mode.name,
-    ),
+    PatchEntry.replace(['mode'], config.mode.name),
     PatchEntry.replace(['geo-auto-update'], config.geoAutoUpdate),
     PatchEntry.replace(['geo-update-interval'], config.geoUpdateInterval),
   ];
@@ -531,56 +518,5 @@ Iterable<PatchEntry> _meshEntries(PatchInputs data) {
         'tailscale': {...tailscale.coreJson(), 'dialer-proxy': ?dialer},
       },
     ),
-  ];
-}
-
-Iterable<PatchEntry> _easyTierEntries(PatchInputs data) {
-  final easyTier = data.easyTier;
-  if (!easyTier.enable) {
-    return const [];
-  }
-  if (!easytier.isEasyTierConfigValid(easyTier)) {
-    throw const FormatException('Invalid EasyTier configuration');
-  }
-  final proxyName = data.easyTierProxyName;
-  final zone = easytier.normalizeEasyTierZone(easyTier.tldDnsZone);
-  final (:active, :blocked) = easytier.resolveEasyTierCidrs(
-    easyTier,
-    learnedCidrs: data.easyTierLearnedCidrs,
-    blockedCidrs: data.easyTierBlockedCidrs,
-  );
-  final hostname = easyTier.hostname.trim();
-  final ipv4 = easyTier.ipv4.trim();
-  final dialerProxy = easyTier.dialerProxy.trim();
-  final proxy = <String, Object?>{
-    'name': proxyName,
-    'type': 'easytier',
-    'udp': true,
-    'no-listener': true,
-    'network-name': easyTier.networkName.trim(),
-    'network-secret': easyTier.networkSecret,
-    'peers': easyTier.peerUrls,
-    'hostname': hostname.isNotEmpty ? hostname : 'FlClash-ohos',
-    if (ipv4.isNotEmpty) 'ipv4': ipv4 else 'dhcp': true,
-    if (dialerProxy.isNotEmpty) 'dialer-proxy': dialerProxy,
-    if (zone != easytier.defaultEasyTierZone) 'tld-dns-zone': zone,
-    if (easyTier.latencyFirst) 'latency-first': true,
-    if (easyTier.disableP2p) 'disable-p2p': true,
-    if (easyTier.privateMode) 'private-mode': true,
-    if (easyTier.exitNodes.isNotEmpty) 'exit-nodes': easyTier.exitNodes,
-  };
-  final rules = <Object?>[
-    'DOMAIN-SUFFIX,$zone,$proxyName',
-    for (final cidr in active) 'IP-CIDR,$cidr,$proxyName,no-resolve',
-    for (final cidr in blocked) 'IP-CIDR,$cidr,REJECT,no-resolve',
-  ];
-  return [
-    const PatchEntry.replace(['mode'], 'rule'),
-    PatchEntry.append(['proxies'], [proxy]),
-    PatchEntry.merge(
-      ['dns', 'nameserver-policy'],
-      {'+.$zone': 'easytier://$proxyName'},
-    ),
-    PatchEntry.prepend(['rules'], rules),
   ];
 }

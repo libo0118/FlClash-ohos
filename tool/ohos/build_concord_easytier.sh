@@ -235,6 +235,8 @@ REQUIRED_SYMS=(
   cet_send
   cet_ready
   cet_dns_answer
+  cet_snapshot
+  cet_free_bytes
 )
 
 for sym in "${REQUIRED_SYMS[@]}"; do

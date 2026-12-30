@@ -196,9 +196,6 @@ abstract class ConfigInputs with _$ConfigInputs {
     required bool bypassPrivateRoute,
     required AuthenticationProps authentication,
     required Tailscale tailscale,
-    @Default(EasyTierProps()) EasyTierProps easyTier,
-    @Default([]) List<String> easyTierLearnedCidrs,
-    @Default([]) List<String> easyTierBlockedCidrs,
   }) = _ConfigInputs;
 }
 

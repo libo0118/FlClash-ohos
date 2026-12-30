@@ -1,270 +1,164 @@
-import 'dart:io';
+import 'dart:async';
 
-import 'package:fl_clash/common/easytier.dart';
+import 'package:fl_clash/core/core.dart';
+import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/providers/core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:riverpod/riverpod.dart';
 
-class EasyTierPeer {
-  final String peerId;
-  final String hostname;
-  final String? ipv4;
-  final String connectionType;
-  final double? latencyMs;
-  final List<String> protocols;
-  final List<String> connections;
+@immutable
+class EasyTierMonitorState {
+  final EasyTierStatusSnapshot snapshot;
+  final bool loading;
+  final bool activating;
+  final String? rpcError;
+  final DateTime? updatedAt;
 
-  const EasyTierPeer({
-    required this.peerId,
-    required this.hostname,
-    required this.ipv4,
-    required this.connectionType,
-    required this.latencyMs,
-    this.protocols = const [],
-    this.connections = const [],
+  const EasyTierMonitorState({
+    this.snapshot = const EasyTierStatusSnapshot(),
+    this.loading = false,
+    this.activating = false,
+    this.rpcError,
+    this.updatedAt,
   });
 
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is EasyTierPeer &&
-          other.peerId == peerId &&
-          other.hostname == hostname &&
-          other.ipv4 == ipv4 &&
-          other.connectionType == connectionType &&
-          other.latencyMs == latencyMs &&
-          listEquals(other.protocols, protocols) &&
-          listEquals(other.connections, connections);
+  bool get hasNodes => snapshot.hasNodes;
 
-  @override
-  int get hashCode => Object.hash(
-    peerId,
-    hostname,
-    ipv4,
-    connectionType,
-    latencyMs,
-    Object.hashAll(protocols),
-    Object.hashAll(connections),
-  );
+  EasyTierNodeStatus? get primary => snapshot.primary;
+
+  EasyTierMonitorState copyWith({
+    EasyTierStatusSnapshot? snapshot,
+    bool? loading,
+    bool? activating,
+    String? rpcError,
+    bool clearError = false,
+    DateTime? updatedAt,
+  }) {
+    return EasyTierMonitorState(
+      snapshot: snapshot ?? this.snapshot,
+      loading: loading ?? this.loading,
+      activating: activating ?? this.activating,
+      rpcError: clearError ? null : (rpcError ?? this.rpcError),
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
 }
 
-class EasyTierRoutesState {
-  final String? sessionId;
-  final int revision;
-  final String status;
-  final List<String> activeCidrs;
-  final List<String> blockedCidrs;
-  final String peerStatus;
-  final String? virtualIpv4;
-  final List<EasyTierPeer> peers;
+final easyTierStatusProvider =
+    NotifierProvider<EasyTierStatus, EasyTierMonitorState>(EasyTierStatus.new);
 
-  EasyTierRoutesState({
-    this.sessionId,
-    this.revision = -1,
-    this.status = 'stopped',
-    Iterable<String> activeCidrs = const [],
-    Iterable<String> blockedCidrs = const [],
-    this.peerStatus = 'stopped',
-    this.virtualIpv4,
-    Iterable<EasyTierPeer> peers = const [],
-  }) : activeCidrs = List.unmodifiable(activeCidrs),
-       blockedCidrs = List.unmodifiable(blockedCidrs),
-       peers = List.unmodifiable(peers);
+/// On-demand, zero-background-polling EasyTier status monitor backed by
+/// Concord's `easytier.status` RPC.
+class EasyTierStatus extends Notifier<EasyTierMonitorState> {
+  static const _followUpDelays = [
+    Duration(milliseconds: 1500),
+    Duration(milliseconds: 2500),
+    Duration(milliseconds: 3500),
+  ];
 
-  bool sameContent(EasyTierRoutesState other) =>
-      status == other.status &&
-      peerStatus == other.peerStatus &&
-      virtualIpv4 == other.virtualIpv4 &&
-      listEquals(activeCidrs, other.activeCidrs) &&
-      listEquals(blockedCidrs, other.blockedCidrs) &&
-      listEquals(peers, other.peers);
-}
-
-final easyTierRoutesProvider =
-    NotifierProvider<EasyTierRoutes, EasyTierRoutesState>(EasyTierRoutes.new);
-
-class EasyTierRoutes extends Notifier<EasyTierRoutesState> {
-  static const _maxKnownRoutes = 512;
-  final _knownCidrs = <String>{};
-  final _retiredSessions = <String>{};
+  int _foregroundWatchers = 0;
+  int _followUpAttempt = 0;
+  Timer? _followUpTimer;
+  Future<void>? _inFlight;
 
   @override
-  EasyTierRoutesState build() => EasyTierRoutesState();
+  EasyTierMonitorState build() {
+    ref.onDispose(_cancelFollowUp);
+    ref.listen(currentProfileIdProvider, (prev, next) {
+      if (prev != next) {
+        _cancelFollowUp();
+        state = const EasyTierMonitorState();
+      }
+    });
+    return const EasyTierMonitorState();
+  }
 
-  bool applySnapshot(Map snapshot) {
-    final sessionId = snapshot['sessionId'];
-    final revision = snapshot['revision'];
-    final status = snapshot['status'];
-    final rawCidrs = snapshot['cidrs'];
-    if (sessionId is! String ||
-        sessionId.isEmpty ||
-        sessionId.length > 128 ||
-        sessionId.trim() != sessionId ||
-        revision is! int ||
-        revision < 0 ||
-        revision > 0x1fffffffffffff ||
-        status is! String ||
-        !{'starting', 'ready', 'stopped'}.contains(status) ||
-        rawCidrs is! List ||
-        rawCidrs.length > 4096 ||
-        rawCidrs.any((cidr) => cidr is! String || cidr.length > 256)) {
-      return false;
+  void enterForeground() {
+    _foregroundWatchers++;
+  }
+
+  void leaveForeground() {
+    if (_foregroundWatchers > 0) _foregroundWatchers--;
+    if (_foregroundWatchers == 0) {
+      _cancelFollowUp();
     }
-    if (_retiredSessions.contains(sessionId) ||
-        (sessionId == state.sessionId &&
-            (revision <= state.revision ||
-                (state.status == 'stopped' && status != 'stopped')))) {
-      return false;
+  }
+
+  void _cancelFollowUp() {
+    _followUpTimer?.cancel();
+    _followUpTimer = null;
+    _followUpAttempt = 0;
+  }
+
+  Future<void> refresh({bool activate = false}) {
+    if (activate) {
+      _cancelFollowUp();
     }
-    final cidrs = rawCidrs
-        .cast<String>()
-        .map(normalizeEasyTierCidr)
-        .whereType<String>()
-        .toSet();
-    final known = {..._knownCidrs, if (status == 'ready') ...cidrs};
-    if (cidrs.length > _maxKnownRoutes || known.length > _maxKnownRoutes) {
-      return false;
+    final active = _inFlight;
+    if (active != null && !activate) {
+      return active;
     }
-    if (state.sessionId != null && sessionId != state.sessionId) {
-      _retiredSessions.add(state.sessionId!);
-    }
-    _knownCidrs.addAll(known);
-    final active = status == 'ready' ? cidrs : <String>{};
-    final telemetry = _readTelemetry(snapshot, status);
-    return _setState(
-      EasyTierRoutesState(
-        sessionId: sessionId,
-        revision: revision,
-        status: status,
-        activeCidrs: active.toList()..sort(),
-        blockedCidrs: _knownCidrs.difference(active).toList()..sort(),
-        peerStatus: telemetry.peerStatus,
-        virtualIpv4: telemetry.virtualIpv4,
-        peers: telemetry.peers,
-      ),
+    final task = _runRefresh(activate: activate);
+    _inFlight = task;
+    return task.whenComplete(() {
+      if (identical(_inFlight, task)) {
+        _inFlight = null;
+      }
+    });
+  }
+
+  Future<void> _runRefresh({required bool activate}) async {
+    state = state.copyWith(
+      loading: true,
+      activating: activate || state.activating,
+      clearError: true,
     );
+    try {
+      final snapshot = await ref
+          .read(coreHandlerProvider)
+          .api
+          .getEasyTierStatus(activate: activate);
+      if (!ref.mounted) return;
+      state = EasyTierMonitorState(
+        snapshot: snapshot,
+        loading: false,
+        activating: false,
+        updatedAt: DateTime.now(),
+      );
+      _maybeScheduleStartingFollowUp(snapshot, initiatedByActivate: activate);
+    } catch (error) {
+      if (!ref.mounted) return;
+      _cancelFollowUp();
+      state = state.copyWith(
+        loading: false,
+        activating: false,
+        rpcError: error.toString(),
+      );
+    }
   }
 
-  bool markStopped() {
-    return _setState(
-      EasyTierRoutesState(
-        sessionId: state.sessionId,
-        revision: state.revision,
-        blockedCidrs: _knownCidrs.toList()..sort(),
-      ),
-    );
-  }
-
-  bool reset() {
-    if (state.sessionId != null) _retiredSessions.add(state.sessionId!);
-    _knownCidrs.clear();
-    return _setState(EasyTierRoutesState());
-  }
-
-  EasyTierRoutesState _readTelemetry(Map snapshot, String routeStatus) {
-    if (routeStatus == 'stopped') return EasyTierRoutesState();
-    final status = snapshot['peerStatus'];
-    final rawPeers = snapshot['peers'];
-    if (!{'starting', 'ready', 'unavailable'}.contains(status) ||
-        rawPeers is! List ||
-        rawPeers.length > 512) {
-      return EasyTierRoutesState(peerStatus: 'unavailable');
+  void _maybeScheduleStartingFollowUp(
+    EasyTierStatusSnapshot snapshot, {
+    required bool initiatedByActivate,
+  }) {
+    final anyStarting = snapshot.nodes.any((node) => node.state == 'starting');
+    if (!anyStarting || _foregroundWatchers <= 0) {
+      _cancelFollowUp();
+      return;
     }
-    final peers = <EasyTierPeer>[];
-    final ids = <String>{};
-    for (final raw in rawPeers) {
-      final peer = _parsePeer(raw, ids);
-      if (peer == null) return EasyTierRoutesState(peerStatus: 'unavailable');
-      peers.add(peer);
+    if (initiatedByActivate) {
+      _followUpAttempt = 0;
     }
-    if (snapshot['virtualIpv4'] != null &&
-        _ipv4(snapshot['virtualIpv4']) == null) {
-      return EasyTierRoutesState(peerStatus: 'unavailable');
+    if (_followUpAttempt >= _followUpDelays.length) {
+      _cancelFollowUp();
+      return;
     }
-    return EasyTierRoutesState(
-      peerStatus: status as String,
-      virtualIpv4: _ipv4(snapshot['virtualIpv4']),
-      peers: peers,
-    );
-  }
-
-  EasyTierPeer? _parsePeer(Object? raw, Set<String> ids) {
-    if (raw is! Map) return null;
-    final id = raw['peerId'];
-    final name = raw['hostname'];
-    final type = raw['connectionType'];
-    final protocols = raw['protocols'];
-    final connections = raw['connections'] ?? const [];
-    final latency = raw['latencyMs'];
-    if (id is! String ||
-        !RegExp(r'^\d{1,10}$').hasMatch(id) ||
-        int.parse(id) > 0xffffffff ||
-        !ids.add(id) ||
-        name is! String ||
-        name.length > 256 ||
-        !{'direct', 'relay'}.contains(type) ||
-        protocols is! List ||
-        protocols.length > 16 ||
-        protocols.any((value) => value is! String || value.length > 16) ||
-        connections is! List ||
-        connections.length > 4 ||
-        connections.any((value) => value is! String || value.length > 160) ||
-        (raw['ipv4'] != null && _ipv4(raw['ipv4']) == null)) {
-      return null;
-    }
-    return EasyTierPeer(
-      peerId: id,
-      hostname: _sanitizeTelemetryText(name),
-      ipv4: _ipv4(raw['ipv4']),
-      connectionType: type as String,
-      latencyMs:
-          type == 'direct' && latency is num && latency.isFinite && latency > 0
-          ? latency.toDouble()
-          : null,
-      protocols: List.unmodifiable(
-        protocols
-            .cast<String>()
-            .where((value) => _allowedProtocols.contains(value.toLowerCase()))
-            .map((value) => value.toUpperCase()),
-      ),
-      connections: type == 'direct'
-          ? List.unmodifiable(
-              connections.cast<String>().map(_sanitizeTelemetryText),
-            )
-          : const [],
-    );
-  }
-
-  static const _allowedProtocols = {
-    'tcp',
-    'udp',
-    'ws',
-    'wss',
-    'quic',
-    'wg',
-    'faketcp',
-    'ring',
-    'unix',
-  };
-
-  String _sanitizeTelemetryText(String value) =>
-      value.replaceAll(RegExp(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]'), '');
-
-  String? _ipv4(Object? value) {
-    if (value is! String || !RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(value)) {
-      return null;
-    }
-    final address = InternetAddress.tryParse(value);
-    return address?.type == InternetAddressType.IPv4 ? address!.address : null;
-  }
-
-  bool _setState(EasyTierRoutesState next) {
-    final routesChanged =
-        !listEquals(state.activeCidrs, next.activeCidrs) ||
-        !listEquals(state.blockedCidrs, next.blockedCidrs);
-    if (!routesChanged && state.sameContent(next)) {
-      return false;
-    }
-    state = next;
-    return routesChanged;
+    final delay = _followUpDelays[_followUpAttempt++];
+    _followUpTimer?.cancel();
+    _followUpTimer = Timer(delay, () {
+      _followUpTimer = null;
+      if (!ref.mounted || _foregroundWatchers <= 0) return;
+      unawaited(refresh(activate: false));
+    });
   }
 }

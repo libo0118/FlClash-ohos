@@ -630,6 +630,14 @@ final class RpcCoreApi implements CoreApi {
   @override
   Future<void> fetchMitmModule({String? name}) =>
       _call('mitm.fetchModule', (_) {}, params: {'name': ?name});
+
+  @override
+  Future<EasyTierStatusSnapshot> getEasyTierStatus({bool activate = false}) =>
+      _call(
+        'easytier.status',
+        (r) => EasyTierStatusSnapshot.fromJson(_object(r)),
+        params: {'activate': activate},
+      );
 }
 
 Object? _resultOrNull(Object? result) => _object(result)['result'];

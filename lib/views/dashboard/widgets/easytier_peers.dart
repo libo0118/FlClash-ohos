@@ -1,9 +1,9 @@
+import 'dart:async';
+
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/common/easytier.dart';
-import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
-import 'package:fl_clash/views/config/easytier.dart';
 import 'package:fl_clash/views/dashboard/layout.dart';
 import 'package:fl_clash/views/dashboard/style.dart';
 import 'package:fl_clash/views/easytier/easytier.dart';
@@ -23,66 +23,64 @@ class EasyTierDashboardTile extends ConsumerStatefulWidget {
 }
 
 class _EasyTierDashboardTileState extends ConsumerState<EasyTierDashboardTile> {
-  var _pending = false;
+  EasyTierStatus? _statusNotifier;
 
-  Future<void> _change(bool value) async {
-    if (_pending) return;
-    setState(() => _pending = true);
-    try {
-      await updateEasyTierSettings(context, ref, enable: value);
-    } finally {
-      if (mounted) setState(() => _pending = false);
-    }
+  @override
+  void initState() {
+    super.initState();
+    runAfterFrame(() {
+      if (!mounted) return;
+      final notifier = ref.read(easyTierStatusProvider.notifier);
+      _statusNotifier = notifier;
+      notifier.enterForeground();
+      unawaited(notifier.refresh());
+    });
+  }
+
+  @override
+  void dispose() {
+    _statusNotifier?.leaveForeground();
+    _statusNotifier = null;
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final vpn = ref.watch(ohosVpnRunningProvider);
-    final props = ref.watch(
-      appSettingProvider.select((state) => state.easyTier),
-    );
-    return EasyTierIpTile(
-      props: props,
-      enabled: props.enable,
-      vpnRunning: vpn.isLoading || vpn.hasError ? null : vpn.value,
-      pending: _pending,
-      onChanged: _pending ? null : _change,
+    final monitor = ref.watch(easyTierStatusProvider);
+    final notifier = ref.read(easyTierStatusProvider.notifier);
+    return EasyTierStatusCard(
+      monitor: monitor,
+      onRefresh: monitor.loading
+          ? null
+          : () => unawaited(notifier.refresh(activate: false)),
+      onActivate: monitor.loading
+          ? null
+          : () => unawaited(notifier.refresh(activate: true)),
       onTap: () => BaseNavigator.push(context, const EasyTierDetailsPage()),
     );
   }
 }
 
-class EasyTierIpTile extends StatelessWidget {
-  final EasyTierProps props;
-  final bool enabled;
-  final bool? vpnRunning;
-  final bool pending;
+class EasyTierStatusCard extends StatelessWidget {
+  final EasyTierMonitorState monitor;
+  final VoidCallback? onRefresh;
+  final VoidCallback? onActivate;
   final VoidCallback onTap;
-  final ValueChanged<bool>? onChanged;
 
-  const EasyTierIpTile({
+  const EasyTierStatusCard({
     super.key,
-    required this.props,
-    required this.enabled,
+    required this.monitor,
     required this.onTap,
-    this.vpnRunning = true,
-    this.pending = false,
-    this.onChanged,
+    this.onRefresh,
+    this.onActivate,
   });
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.appLocalizations;
     final density = DashboardDensityScope.of(context);
     final scale = DashboardDensityScope.scaleOf(context);
     final mobile = !density.isDesktop;
-    final status = switch (vpnRunning) {
-      null => 'unknown',
-      false => 'stopped',
-      true => 'ready',
-    };
-    final displayValue = _displayValue(status);
-    final subtitle = _subtitle(context, status);
+    final node = monitor.primary;
     final figure = mobile
         ? (style: AppTextStyle.title1, top: 12.0)
         : density.isCompact
@@ -94,7 +92,7 @@ class EasyTierIpTile extends StatelessWidget {
     ).copyWith(letterSpacing: 0);
     return DashboardCard(
       key: const ValueKey('easytier-dashboard-entry'),
-      semanticLabel: 'EasyTier · $subtitle',
+      semanticLabel: 'EasyTier · ${_statusLabel(context, node)}',
       onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -104,57 +102,72 @@ class EasyTierIpTile extends StatelessWidget {
             glyph: AppGlyphs.devices,
             title: 'EasyTier',
             chevron: true,
-            trailing: [
-              DashboardIconButton(
-                glyph: AppGlyphs.copy,
-                tooltip: l10n.copy,
-                onPressed: displayValue == null
-                    ? null
-                    : () => copyToClipboard(context, displayValue),
-              ),
-            ],
+            trailing: _buildTrailingActions(context, node),
           ),
           SizedBox(height: figure.top),
-          _buildAddressValue(
+          _buildPrimaryFigure(
             context,
+            node: node,
             minHeight: figure.style.leading * scale,
-            value: displayValue,
             style: style,
           ),
-          if (mobile) const SizedBox(height: 14) else const Spacer(),
-          _buildStatusSwitch(context, density: density, subtitle: subtitle),
+          if (mobile) const SizedBox(height: 12) else const Spacer(),
+          _buildFooterStatus(context, node),
         ],
       ),
     );
   }
 
-  String? _displayValue(String status) {
-    if (!enabled || status != 'ready') return null;
-    final staticIpv4 = props.ipv4.trim();
-    if (staticIpv4.isNotEmpty) return staticIpv4.split('/').first;
-    final zone = normalizeEasyTierZone(props.tldDnsZone);
-    return '*.$zone';
-  }
-
-  String _subtitle(BuildContext context, String status) {
+  List<Widget> _buildTrailingActions(
+    BuildContext context,
+    EasyTierNodeStatus? node,
+  ) {
     final l10n = context.appLocalizations;
-    if (pending) return l10n.loading;
-    if (!enabled) return l10n.easyTierDashboardDisabled;
-    return easyTierStatusText(context, status);
+    final canActivate =
+        node != null && (node.state == 'idle' || node.state == 'failed');
+    final ip = node?.state == 'running' ? node?.virtualIpv4 : null;
+    return [
+      if (ip != null)
+        DashboardIconButton(
+          glyph: AppGlyphs.copy,
+          tooltip: l10n.copy,
+          onPressed: () => copyToClipboard(context, ip),
+        ),
+      if (canActivate)
+        DashboardIconButton(
+          glyph: AppGlyphs.bolt,
+          tooltip: '激活检测',
+          onPressed: onActivate,
+        )
+      else
+        DashboardIconButton(
+          glyph: AppGlyphs.refresh,
+          tooltip: '刷新',
+          onPressed: onRefresh,
+        ),
+    ];
   }
 
-  Widget _buildAddressValue(
+  Widget _buildPrimaryFigure(
     BuildContext context, {
+    required EasyTierNodeStatus? node,
     required double minHeight,
-    required String? value,
     required TextStyle style,
   }) {
+    final loading = monitor.activating || node?.state == 'starting';
+    final display = switch (node?.state) {
+      'running' => node?.virtualIpv4 ?? '*.${node!.zone}',
+      'idle' => node!.name,
+      _ => null,
+    };
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: minHeight),
       child: Align(
         alignment: AlignmentDirectional.centerStart,
-        child: value != null
-            ? DashboardFitText(value, style: style)
+        child: loading
+            ? SkeletonText(width: 120, style: style)
+            : display != null
+            ? DashboardFitText(display, style: style)
             : Text(
                 '—',
                 style: style.copyWith(
@@ -165,50 +178,59 @@ class EasyTierIpTile extends StatelessWidget {
     );
   }
 
-  Widget _buildStatusSwitch(
-    BuildContext context, {
-    required DashboardDensity density,
-    required String subtitle,
-  }) {
-    final l10n = context.appLocalizations;
-    final row = density.isCompact
-        ? (
-            padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-            titleStart: 12.0,
-            radius: 16.0,
-            icon: 32.0,
-          )
-        : (
-            padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
-            titleStart: 14.0,
-            radius: 20.0,
-            icon: 38.0,
-          );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final showIcon = DashboardSwitchRow.iconFits(
-          context,
-          width: constraints.maxWidth,
-          iconSize: row.icon,
-          padding: row.padding,
-          titles: [l10n.status],
-        );
-        return DashboardSwitchRow(
-          key: const ValueKey('easytier-dashboard-toggle'),
-          glyph: AppGlyphs.devices,
-          title: l10n.status,
-          subtitle: subtitle,
-          value: enabled,
-          iconSize: row.icon,
-          padding: showIcon
-              ? row.padding
-              : row.padding.copyWith(left: row.titleStart),
-          radius: row.radius,
-          showIcon: showIcon,
-          onTap: onChanged == null ? null : () => onChanged!(!enabled),
-          onChanged: onChanged,
-        );
-      },
+  Widget _buildFooterStatus(BuildContext context, EasyTierNodeStatus? node) {
+    final scheme = context.colorScheme;
+    if (node != null && node.state == 'running') {
+      final hasP2p = node.p2pCount > 0;
+      return Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: ShapeDecoration(
+              color: hasP2p
+                  ? scheme.successContainer
+                  : scheme.warningContainer,
+              shape: AppShape.full,
+            ),
+            child: Text(
+              'P2P 直连 ${node.p2pCount} · 中继 ${node.relayCount}',
+              style: AppTextStyle.caption1.of(context).copyWith(
+                color: hasP2p
+                    ? scheme.onSuccessContainer
+                    : scheme.onWarningContainer,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    final isError = node?.state == 'failed' || monitor.rpcError != null;
+    return Text(
+      _statusLabel(context, node),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: AppTextStyle.subheadline.of(context).copyWith(
+        color: isError ? scheme.error : scheme.onSurfaceVariant,
+      ),
     );
+  }
+
+  String _statusLabel(BuildContext context, EasyTierNodeStatus? node) {
+    if (monitor.rpcError != null && node == null) {
+      return monitor.rpcError!;
+    }
+    if (node == null) {
+      return '订阅未包含 EasyTier';
+    }
+    return switch (node.state) {
+      'idle' => '订阅已生效 · 待按需激活',
+      'starting' => context.appLocalizations.easyTierPeersStarting,
+      'running' => 'P2P 直连 ${node.p2pCount} · 中继 ${node.relayCount}',
+      'failed' => node.error ?? context.appLocalizations.delayFailed,
+      _ => context.appLocalizations.unknown,
+    };
   }
 }

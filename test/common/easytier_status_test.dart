@@ -1,0 +1,180 @@
+import 'package:fl_clash/core/api/dto.dart';
+import 'package:fl_clash/models/models.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('EasyTierStatusSnapshot', () {
+    test('parses empty nodes list', () {
+      final snapshot = EasyTierStatusSnapshot.fromJson(const {'nodes': []});
+      expect(snapshot.hasNodes, isFalse);
+      expect(snapshot.primary, isNull);
+    });
+
+    test('parses idle node without activating', () {
+      final snapshot = EasyTierStatusSnapshot.fromJson({
+        'nodes': [
+          {
+            'name': 'EasyTier',
+            'state': 'idle',
+            'zone': 'et.net',
+            'virtualIpv4': null,
+            'hostname': 'FlClash-ohos',
+            'p2pCount': 0,
+            'relayCount': 0,
+            'error': null,
+            'peers': const [],
+          },
+        ],
+      });
+      expect(snapshot.hasNodes, isTrue);
+      final node = snapshot.primary!;
+      expect(node.name, 'EasyTier');
+      expect(node.state, 'idle');
+      expect(node.virtualIpv4, isNull);
+      expect(node.peers, isEmpty);
+    });
+
+    test('parses running node with direct P2P and relay peers', () {
+      final snapshot = EasyTierStatusSnapshot.fromJson({
+        'nodes': [
+          {
+            'name': 'EasyTier',
+            'state': 'running',
+            'zone': 'et.net',
+            'virtualIpv4': '10.66.66.2',
+            'hostname': 'FlClash-ohos',
+            'p2pCount': 1,
+            'relayCount': 1,
+            'error': null,
+            'peers': [
+              {
+                'hostname': 'fedora',
+                'ipv4': '10.66.66.102',
+                'connectionType': 'direct',
+                'cost': 1,
+                'latencyMs': 18,
+                'protocols': ['udp'],
+                'proxyCidrs': ['10.88.88.0/24', '192.168.10.0/24'],
+              },
+              {
+                'hostname': 'office-gw',
+                'ipv4': '10.66.66.103',
+                'connectionType': 'relay',
+                'cost': 2,
+                'latencyMs': 42.6,
+                'protocols': ['tcp'],
+                'proxyCidrs': ['10.89.89.0/24'],
+              },
+            ],
+          },
+        ],
+      });
+
+      final node = snapshot.primary!;
+      expect(node.state, 'running');
+      expect(node.virtualIpv4, '10.66.66.2');
+      expect(node.p2pCount, 1);
+      expect(node.relayCount, 1);
+      expect(node.peers, hasLength(2));
+
+      final direct = node.peers[0];
+      expect(direct.isDirect, isTrue);
+      expect(direct.cost, 1);
+      expect(direct.latencyMs, 18);
+      expect(direct.protocols, ['udp']);
+      expect(direct.proxyCidrs, ['10.88.88.0/24', '192.168.10.0/24']);
+
+      final relay = node.peers[1];
+      expect(relay.isDirect, isFalse);
+      expect(relay.cost, 2);
+      expect(relay.latencyMs, 43);
+      expect(relay.protocols, ['tcp']);
+      expect(relay.proxyCidrs, ['10.89.89.0/24']);
+
+      final identicalCopy = EasyTierStatusSnapshot.fromJson({
+        'nodes': [
+          {
+            'name': 'EasyTier',
+            'state': 'running',
+            'zone': 'et.net',
+            'virtualIpv4': '10.66.66.2',
+            'hostname': 'FlClash-ohos',
+            'p2pCount': 1,
+            'relayCount': 1,
+            'error': null,
+            'peers': [
+              {
+                'hostname': 'fedora',
+                'ipv4': '10.66.66.102',
+                'connectionType': 'direct',
+                'cost': 1,
+                'latencyMs': 18,
+                'protocols': ['udp'],
+                'proxyCidrs': ['10.88.88.0/24', '192.168.10.0/24'],
+              },
+              {
+                'hostname': 'office-gw',
+                'ipv4': '10.66.66.103',
+                'connectionType': 'relay',
+                'cost': 2,
+                'latencyMs': 42.6,
+                'protocols': ['tcp'],
+                'proxyCidrs': ['10.89.89.0/24'],
+              },
+            ],
+          },
+        ],
+      });
+      expect(snapshot, equals(identicalCopy));
+      expect(snapshot.hashCode, equals(identicalCopy.hashCode));
+    });
+
+    test('parses failed node with error text', () {
+      final snapshot = EasyTierStatusSnapshot.fromJson({
+        'nodes': [
+          {
+            'name': 'EasyTier',
+            'state': 'failed',
+            'zone': 'et.net',
+            'virtualIpv4': null,
+            'hostname': 'FlClash-ohos',
+            'p2pCount': 0,
+            'relayCount': 0,
+            'error': 'libconcord_easytier.so failed to load',
+            'peers': const [],
+          },
+        ],
+      });
+      final node = snapshot.primary!;
+      expect(node.state, 'failed');
+      expect(node.error, 'libconcord_easytier.so failed to load');
+    });
+
+    test('AppSettingProps ignores legacy easyTier key on deserialization', () {
+      final settings = AppSettingProps.fromJson({
+        'easyTier': {
+          'enable': true,
+          'networkName': 'legacy-net',
+          'networkSecret': 'legacy-secret',
+        },
+      });
+      expect(settings.toJson().containsKey('easyTier'), isFalse);
+    });
+
+    test('VpnOptions carries boolean easyTierEnabled without credentials', () {
+      const options = VpnOptions(
+        enable: true,
+        port: 7890,
+        ipv6: false,
+        dnsHijacking: true,
+        accessControlProps: AccessControlProps(),
+        allowBypass: true,
+        systemProxy: false,
+        bypassDomain: [],
+        easyTierEnabled: true,
+      );
+      expect(options.effective.easyTierEnabled, isTrue);
+      expect(options.toJson()['easyTierEnabled'], isTrue);
+    });
+  });
+}

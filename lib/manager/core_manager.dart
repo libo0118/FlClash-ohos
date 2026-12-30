@@ -12,7 +12,6 @@ import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
-import 'package:fl_clash/providers/easytier.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/state.dart';
 import 'package:flutter/widgets.dart';
@@ -53,14 +52,6 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
     _crashes = _core.crashes.listen(_onCrash);
     if (system.isOhos) {
       _nativeLogsSub = service?.nativeLogsStream.listen(_onNativeLog);
-      ref.listenManual(appSettingProvider.select((state) => state.easyTier), (
-        prev,
-        next,
-      ) {
-        if (prev != null && prev != next) {
-          ref.read(easyTierRoutesProvider.notifier).reset();
-        }
-      });
     }
     ref.read(updatingActionProvider.notifier);
     // A rejected profile stays selected on purpose: silently reverting to

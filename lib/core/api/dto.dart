@@ -1235,3 +1235,175 @@ class DnsEntry {
     time: json['time'] as int,
   );
 }
+
+@immutable
+class EasyTierPeerStatus {
+  final String hostname;
+  final String? ipv4;
+  final String connectionType;
+  final int cost;
+  final int? latencyMs;
+  final List<String> protocols;
+  final List<String> proxyCidrs;
+
+  const EasyTierPeerStatus({
+    required this.hostname,
+    this.ipv4,
+    required this.connectionType,
+    this.cost = 0,
+    this.latencyMs,
+    this.protocols = const [],
+    this.proxyCidrs = const [],
+  });
+
+  bool get isDirect => connectionType == 'direct';
+
+  factory EasyTierPeerStatus.fromJson(JsonMap json) {
+    final rawType = (json['connectionType'] as String? ?? '').toLowerCase();
+    final cost = (json['cost'] as num?)?.toInt() ?? 0;
+    final connectionType = rawType == 'direct' || rawType == 'relay'
+        ? rawType
+        : cost == 1
+        ? 'direct'
+        : 'relay';
+    final rawLatency = json['latencyMs'];
+    final latencyMs = rawLatency is num && rawLatency.isFinite && rawLatency >= 0
+        ? rawLatency.round()
+        : null;
+    final rawIpv4 = (json['ipv4'] as String?)?.trim();
+    return EasyTierPeerStatus(
+      hostname: json['hostname'] as String? ?? '',
+      ipv4: rawIpv4 != null && rawIpv4.isNotEmpty ? rawIpv4 : null,
+      connectionType: connectionType,
+      cost: cost,
+      latencyMs: latencyMs,
+      protocols: List.unmodifiable(_strings(json['protocols'])),
+      proxyCidrs: List.unmodifiable(_strings(json['proxyCidrs'])),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EasyTierPeerStatus &&
+          other.hostname == hostname &&
+          other.ipv4 == ipv4 &&
+          other.connectionType == connectionType &&
+          other.cost == cost &&
+          other.latencyMs == latencyMs &&
+          listEquals(other.protocols, protocols) &&
+          listEquals(other.proxyCidrs, proxyCidrs);
+
+  @override
+  int get hashCode => Object.hash(
+    hostname,
+    ipv4,
+    connectionType,
+    cost,
+    latencyMs,
+    Object.hashAll(protocols),
+    Object.hashAll(proxyCidrs),
+  );
+}
+
+@immutable
+class EasyTierNodeStatus {
+  final String name;
+  final String state;
+  final String zone;
+  final String? virtualIpv4;
+  final String hostname;
+  final int p2pCount;
+  final int relayCount;
+  final String? error;
+  final List<EasyTierPeerStatus> peers;
+
+  const EasyTierNodeStatus({
+    required this.name,
+    required this.state,
+    this.zone = 'et.net',
+    this.virtualIpv4,
+    this.hostname = '',
+    this.p2pCount = 0,
+    this.relayCount = 0,
+    this.error,
+    this.peers = const [],
+  });
+
+  factory EasyTierNodeStatus.fromJson(JsonMap json) {
+    final peers = List<EasyTierPeerStatus>.unmodifiable(
+      _list(json['peers'], EasyTierPeerStatus.fromJson),
+    );
+    final rawIp = (json['virtualIpv4'] as String?)?.trim();
+    final rawZone = (json['zone'] as String?)?.trim();
+    final rawError = (json['error'] as String?)?.trim();
+    return EasyTierNodeStatus(
+      name: json['name'] as String? ?? 'EasyTier',
+      state: json['state'] as String? ?? 'idle',
+      zone: rawZone != null && rawZone.isNotEmpty ? rawZone : 'et.net',
+      virtualIpv4: rawIp != null && rawIp.isNotEmpty ? rawIp : null,
+      hostname: json['hostname'] as String? ?? '',
+      p2pCount:
+          (json['p2pCount'] as num?)?.toInt() ??
+          peers.where((p) => p.isDirect).length,
+      relayCount:
+          (json['relayCount'] as num?)?.toInt() ??
+          peers.where((p) => !p.isDirect).length,
+      error: rawError != null && rawError.isNotEmpty ? rawError : null,
+      peers: peers,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EasyTierNodeStatus &&
+          other.name == name &&
+          other.state == state &&
+          other.zone == zone &&
+          other.virtualIpv4 == virtualIpv4 &&
+          other.hostname == hostname &&
+          other.p2pCount == p2pCount &&
+          other.relayCount == relayCount &&
+          other.error == error &&
+          listEquals(other.peers, peers);
+
+  @override
+  int get hashCode => Object.hash(
+    name,
+    state,
+    zone,
+    virtualIpv4,
+    hostname,
+    p2pCount,
+    relayCount,
+    error,
+    Object.hashAll(peers),
+  );
+}
+
+@immutable
+class EasyTierStatusSnapshot {
+  final List<EasyTierNodeStatus> nodes;
+
+  const EasyTierStatusSnapshot({this.nodes = const []});
+
+  bool get hasNodes => nodes.isNotEmpty;
+
+  EasyTierNodeStatus? get primary => nodes.isEmpty ? null : nodes.first;
+
+  factory EasyTierStatusSnapshot.fromJson(JsonMap json) =>
+      EasyTierStatusSnapshot(
+        nodes: List<EasyTierNodeStatus>.unmodifiable(
+          _list(json['nodes'], EasyTierNodeStatus.fromJson),
+        ),
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EasyTierStatusSnapshot && listEquals(other.nodes, nodes);
+
+  @override
+  int get hashCode => Object.hashAll(nodes);
+}

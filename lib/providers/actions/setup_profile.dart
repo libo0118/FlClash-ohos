@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/common/easytier.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/custom_profile_issues.dart';
@@ -29,49 +28,28 @@ class SetupProfileBuilder {
     required SetupState setupState,
     required ConfigInputs inputs,
   }) async {
-    var proxyName = easyTierProxyName;
-    for (var attempt = 0; attempt < 3; attempt++) {
-      final recipe = await recipeOf(
-        setupState: setupState,
-        inputs: inputs,
-        easyTierProxyNameOverride: proxyName,
-      );
-      final ProfilePreview preview;
-      try {
-        preview = await _core().previewProfile(recipe);
-      } on CoreMethodException catch (error) {
-        if (error.kind != 'rejected') rethrow;
-        // Retry with a disambiguated proxy name if a profile already declares it.
-        if (inputs.easyTier.enable &&
-            attempt < 2 &&
-            error.message.contains(proxyName)) {
-          proxyName = '${proxyName}_';
-          continue;
-        }
-        return (recipe: recipe, digest: null, counts: noConfigCounts);
-      }
-      return (
-        recipe: recipe,
-        digest: preview.digest,
-        counts: (
-          groups: preview.proxyGroups.length,
-          proxies: preview.proxies.length,
-          rules: preview.rules,
-        ),
-      );
+    final recipe = await recipeOf(setupState: setupState, inputs: inputs);
+    final ProfilePreview preview;
+    try {
+      preview = await _core().previewProfile(recipe);
+    } on CoreMethodException catch (error) {
+      if (error.kind != 'rejected') rethrow;
+      return (recipe: recipe, digest: null, counts: noConfigCounts);
     }
-    final fallback = await recipeOf(
-      setupState: setupState,
-      inputs: inputs,
-      easyTierProxyNameOverride: proxyName,
+    return (
+      recipe: recipe,
+      digest: preview.digest,
+      counts: (
+        groups: preview.proxyGroups.length,
+        proxies: preview.proxies.length,
+        rules: preview.rules,
+      ),
     );
-    return (recipe: fallback, digest: null, counts: noConfigCounts);
   }
 
   Future<Recipe> recipeOf({
     required SetupState setupState,
     required ConfigInputs inputs,
-    String easyTierProxyNameOverride = easyTierProxyName,
   }) async {
     final profileId = setupState.profileId;
     final type = setupState.profileType;
@@ -100,10 +78,6 @@ class SetupProfileBuilder {
           tailscale: await inputs.tailscale.withDefaultHostname(
             () => _ref.read(tailnetDefaultHostnameProvider.future),
           ),
-          easyTier: inputs.easyTier,
-          easyTierLearnedCidrs: inputs.easyTierLearnedCidrs,
-          easyTierBlockedCidrs: inputs.easyTierBlockedCidrs,
-          easyTierProxyName: easyTierProxyNameOverride,
         ),
       ),
       hostEffects: !_ref.read(isDeveloperBuildProvider),

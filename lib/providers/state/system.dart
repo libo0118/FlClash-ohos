@@ -14,15 +14,11 @@ ConfigPatch updateParams(Ref ref) {
     appSettingProvider.select((state) => state.trafficStatistics),
   );
   final developerBuild = ref.watch(isDeveloperBuildProvider);
-  final easyTierEnabled =
-      system.isOhos &&
-      !developerBuild &&
-      ref.watch(appSettingProvider.select((state) => state.easyTier.enable));
   return ref.watch(
     patchClashConfigProvider.select(
       (state) => configPatchOf(
         effectiveConfigOf(
-          easyTierEnabled ? state.copyWith(mode: Mode.rule) : state,
+          state,
           trafficStatistics: trafficStatistics,
           tunAllowed: !tunDisabled,
           developerBuild: developerBuild,
@@ -69,27 +65,12 @@ ConfigInputs configInputs(Ref ref) {
       ),
     ),
   );
-  final developerBuild = ref.watch(isDeveloperBuildProvider);
-  final easyTier = system.isOhos && !developerBuild
-      ? ref.watch(appSettingProvider.select((state) => state.easyTier))
-      : const EasyTierProps();
-  // Select ONLY route CIDRs — never peer telemetry or latency — so display
-  // refreshes cannot trigger profile rebuilds or Core reloads.
-  final easyTierLearnedCidrs = easyTier.enable
-      ? ref.watch(easyTierRoutesProvider.select((state) => state.activeCidrs))
-      : const <String>[];
-  final easyTierBlockedCidrs = easyTier.enable
-      ? ref.watch(easyTierRoutesProvider.select((state) => state.blockedCidrs))
-      : const <String>[];
   return ConfigInputs(
     patchConfig: ref.watch(patchClashConfigProvider),
     appendSystemDns: network.appendSystemDns,
     bypassPrivateRoute: network.bypassPrivateRoute,
     authentication: network.authentication,
     tailscale: ref.watch(tailscaleSettingProvider),
-    easyTier: easyTier,
-    easyTierLearnedCidrs: easyTierLearnedCidrs,
-    easyTierBlockedCidrs: easyTierBlockedCidrs,
   );
 }
 
@@ -368,10 +349,23 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
   );
   final vpnSetting = ref.watch(vpnSettingProvider);
   final developerBuild = ref.watch(isDeveloperBuildProvider);
-  final easyTierEnabled =
+  final hasEasyTierInGroups =
       system.isOhos &&
       !developerBuild &&
-      ref.watch(appSettingProvider.select((state) => state.easyTier.enable));
+      ref.watch(
+        groupsProvider.select(
+          (groups) => groups.any(
+            (group) => group.all.any(
+              (proxy) => proxy.type.toLowerCase() == 'easytier',
+            ),
+          ),
+        ),
+      );
+  final hasEasyTierInStatus =
+      system.isOhos &&
+      !developerBuild &&
+      ref.watch(easyTierStatusProvider.select((state) => state.hasNodes));
+  final easyTierEnabled = hasEasyTierInGroups || hasEasyTierInStatus;
   final routeAddress = ref.watch(vpnRouteAddressProvider.future);
   final modules = ref.watch(mitmModuleNetworkProvider.future);
   final tun = clashConfig.tun;
