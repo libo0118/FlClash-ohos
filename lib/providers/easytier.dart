@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:fl_clash/core/core.dart';
+import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
+import 'package:fl_clash/providers/upstream_anchor.dart';
 import 'package:flutter/foundation.dart';
 import 'package:riverpod/riverpod.dart';
 
@@ -17,6 +21,24 @@ String formatEasyTierIdleTimeout(int minutes) => switch (minutes) {
   0 => '关闭',
   _ => '$minutes 分钟',
 };
+
+/// Computes a single one-shot foreground delay aligned with the earliest
+/// expected Concord EasyTier idle auto-sleep boundary, avoiding periodic
+/// polling while still flipping Dashboard/Details promptly on auto-sleep.
+Duration? computeNextEasyTierIdleRefreshDelay(EasyTierStatusSnapshot snapshot) {
+  int? earliestSecs;
+  for (final node in snapshot.nodes) {
+    if (node.state != 'running' || node.idleTimeoutSecs <= 0) {
+      continue;
+    }
+    final idle = (node.idleSeconds ?? 0).clamp(0, node.idleTimeoutSecs);
+    final remaining = math.max(0, node.idleTimeoutSecs - idle) + 2;
+    if (earliestSecs == null || remaining < earliestSecs) {
+      earliestSecs = remaining;
+    }
+  }
+  return earliestSecs == null ? null : Duration(seconds: earliestSecs);
+}
 
 @immutable
 class EasyTierMonitorState {
@@ -70,18 +92,37 @@ class EasyTierStatus extends Notifier<EasyTierMonitorState> {
   ];
 
   int _foregroundWatchers = 0;
+  bool _appPaused = false;
+  DateTime? _lastResumeRefreshAt;
   int _followUpAttempt = 0;
   bool _activateFollowUp = false;
   Timer? _followUpTimer;
+  Timer? _idleBoundaryTimer;
+  Timer? _deferredRefreshTimer;
   Future<void>? _inFlight;
 
   @override
   EasyTierMonitorState build() {
-    ref.onDispose(_cancelFollowUp);
+    ref.onDispose(_cancelAllTimers);
     ref.listen(currentProfileIdProvider, (prev, next) {
       if (prev != next) {
-        _cancelFollowUp();
+        _cancelAllTimers();
         state = const EasyTierMonitorState();
+      }
+    });
+    ref.listen(upstreamAnchorBypassProvider, (prev, next) {
+      if (prev != next) {
+        _scheduleDeferredRefresh(const Duration(milliseconds: 600));
+      }
+    });
+    ref.listen(coreStatusProvider, (prev, next) {
+      if (prev != next && next == CoreStatus.connected) {
+        _scheduleDeferredRefresh(const Duration(milliseconds: 400));
+      }
+    });
+    ref.listen(runTimeProvider, (prev, next) {
+      if ((prev != null) != (next != null)) {
+        _scheduleDeferredRefresh(const Duration(milliseconds: 500));
       }
     });
     return const EasyTierMonitorState();
@@ -94,8 +135,25 @@ class EasyTierStatus extends Notifier<EasyTierMonitorState> {
   void leaveForeground() {
     if (_foregroundWatchers > 0) _foregroundWatchers--;
     if (_foregroundWatchers == 0) {
-      _cancelFollowUp();
+      _cancelAllTimers();
     }
+  }
+
+  void onAppResumed() {
+    _appPaused = false;
+    if (_foregroundWatchers <= 0) return;
+    final now = DateTime.now();
+    final last = _lastResumeRefreshAt;
+    if (last != null && now.difference(last) < const Duration(seconds: 1)) {
+      return;
+    }
+    _lastResumeRefreshAt = now;
+    unawaited(refresh(activate: false));
+  }
+
+  void onAppPaused() {
+    _appPaused = true;
+    _cancelAllTimers();
   }
 
   void _cancelFollowUp() {
@@ -103,6 +161,37 @@ class EasyTierStatus extends Notifier<EasyTierMonitorState> {
     _followUpTimer = null;
     _followUpAttempt = 0;
     _activateFollowUp = false;
+  }
+
+  void _cancelAllTimers() {
+    _cancelFollowUp();
+    _idleBoundaryTimer?.cancel();
+    _idleBoundaryTimer = null;
+    _deferredRefreshTimer?.cancel();
+    _deferredRefreshTimer = null;
+  }
+
+  void _scheduleDeferredRefresh(Duration delay) {
+    if (_foregroundWatchers <= 0 || _appPaused) return;
+    _deferredRefreshTimer?.cancel();
+    _deferredRefreshTimer = Timer(delay, () {
+      _deferredRefreshTimer = null;
+      if (!ref.mounted || _foregroundWatchers <= 0 || _appPaused) return;
+      unawaited(refresh(activate: false));
+    });
+  }
+
+  void _scheduleIdleBoundaryRefresh(EasyTierStatusSnapshot snapshot) {
+    _idleBoundaryTimer?.cancel();
+    _idleBoundaryTimer = null;
+    if (_foregroundWatchers <= 0 || _appPaused) return;
+    final delay = computeNextEasyTierIdleRefreshDelay(snapshot);
+    if (delay == null) return;
+    _idleBoundaryTimer = Timer(delay, () {
+      _idleBoundaryTimer = null;
+      if (!ref.mounted || _foregroundWatchers <= 0 || _appPaused) return;
+      unawaited(refresh(activate: false));
+    });
   }
 
   Future<void> refresh({
@@ -150,6 +239,7 @@ class EasyTierStatus extends Notifier<EasyTierMonitorState> {
         activating: false,
         updatedAt: DateTime.now(),
       );
+      _scheduleIdleBoundaryRefresh(snapshot);
     } catch (_) {
       // Setting is already persisted in vpnSettingProvider and will be
       // applied by the core when the VPN service starts.
@@ -182,12 +272,17 @@ class EasyTierStatus extends Notifier<EasyTierMonitorState> {
         activating: false,
         updatedAt: DateTime.now(),
       );
-      if (!sleep) {
+      if (sleep) {
+        _cancelFollowUp();
+        _idleBoundaryTimer?.cancel();
+        _idleBoundaryTimer = null;
+      } else {
         _maybeScheduleStartingFollowUp(snapshot, initiatedByActivate: activate);
+        _scheduleIdleBoundaryRefresh(snapshot);
       }
     } catch (error) {
       if (!ref.mounted) return;
-      _cancelFollowUp();
+      _cancelAllTimers();
       state = state.copyWith(
         loading: false,
         activating: false,
@@ -200,7 +295,7 @@ class EasyTierStatus extends Notifier<EasyTierMonitorState> {
     EasyTierStatusSnapshot snapshot, {
     required bool initiatedByActivate,
   }) {
-    if (_foregroundWatchers <= 0) {
+    if (_foregroundWatchers <= 0 || _appPaused) {
       _cancelFollowUp();
       return;
     }

@@ -218,6 +218,67 @@ void main() {
       expect(easyTierIdleTimeoutChoices(7), [7, ...easyTierIdleTimeoutOptions]);
     });
 
+    test('computes one-shot foreground idle boundary refresh delay', () {
+      final idleSnap = EasyTierStatusSnapshot.fromJson({
+        'nodes': [
+          {'name': 'et', 'state': 'idle', 'zone': 'et.net', 'idleTimeoutSecs': 180},
+        ],
+      });
+      expect(computeNextEasyTierIdleRefreshDelay(idleSnap), isNull);
+
+      final disabledSnap = EasyTierStatusSnapshot.fromJson({
+        'nodes': [
+          {
+            'name': 'et',
+            'state': 'running',
+            'zone': 'et.net',
+            'idleTimeoutSecs': 0,
+            'idleSeconds': 10,
+          },
+        ],
+      });
+      expect(computeNextEasyTierIdleRefreshDelay(disabledSnap), isNull);
+
+      final runningSnap = EasyTierStatusSnapshot.fromJson({
+        'nodes': [
+          {
+            'name': 'et-1',
+            'state': 'running',
+            'zone': 'et.net',
+            'idleTimeoutSecs': 180,
+            'idleSeconds': 16,
+          },
+          {
+            'name': 'et-2',
+            'state': 'running',
+            'zone': 'et.net',
+            'idleTimeoutSecs': 60,
+            'idleSeconds': 40,
+          },
+        ],
+      });
+      expect(
+        computeNextEasyTierIdleRefreshDelay(runningSnap),
+        const Duration(seconds: 22),
+      );
+
+      final overdueSnap = EasyTierStatusSnapshot.fromJson({
+        'nodes': [
+          {
+            'name': 'et',
+            'state': 'running',
+            'zone': 'et.net',
+            'idleTimeoutSecs': 60,
+            'idleSeconds': 75,
+          },
+        ],
+      });
+      expect(
+        computeNextEasyTierIdleRefreshDelay(overdueSnap),
+        const Duration(seconds: 2),
+      );
+    });
+
     test('AppSettingProps ignores legacy easyTier key on deserialization', () {
       final settings = AppSettingProps.fromJson({
         'easyTier': {

@@ -19,13 +19,15 @@ class EasyTierDetailsPage extends ConsumerStatefulWidget {
       _EasyTierDetailsPageState();
 }
 
-class _EasyTierDetailsPageState extends ConsumerState<EasyTierDetailsPage> {
+class _EasyTierDetailsPageState extends ConsumerState<EasyTierDetailsPage>
+    with WidgetsBindingObserver {
   EasyTierStatus? _statusNotifier;
   late final ScrollController _scrollController;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scrollController = sheetScrollController(context);
     runAfterFrame(() {
       if (!mounted) return;
@@ -37,7 +39,18 @@ class _EasyTierDetailsPageState extends ConsumerState<EasyTierDetailsPage> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _statusNotifier?.onAppResumed();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _statusNotifier?.onAppPaused();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _statusNotifier?.leaveForeground();
     _statusNotifier = null;
     _scrollController.dispose();

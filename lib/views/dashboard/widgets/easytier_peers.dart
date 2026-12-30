@@ -23,12 +23,14 @@ class EasyTierDashboardTile extends ConsumerStatefulWidget {
       _EasyTierDashboardTileState();
 }
 
-class _EasyTierDashboardTileState extends ConsumerState<EasyTierDashboardTile> {
+class _EasyTierDashboardTileState extends ConsumerState<EasyTierDashboardTile>
+    with WidgetsBindingObserver {
   EasyTierStatus? _statusNotifier;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     runAfterFrame(() {
       if (!mounted) return;
       final notifier = ref.read(easyTierStatusProvider.notifier);
@@ -39,7 +41,18 @@ class _EasyTierDashboardTileState extends ConsumerState<EasyTierDashboardTile> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _statusNotifier?.onAppResumed();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _statusNotifier?.onAppPaused();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _statusNotifier?.leaveForeground();
     _statusNotifier = null;
     super.dispose();
@@ -61,7 +74,11 @@ class _EasyTierDashboardTileState extends ConsumerState<EasyTierDashboardTile> {
         showNestedExtend<void>(
           context,
           builder: (_) => const EasyTierDetailsPage(),
-        ),
+        ).whenComplete(() {
+          if (mounted) {
+            unawaited(ref.read(easyTierStatusProvider.notifier).refresh());
+          }
+        }),
       ),
     );
   }
@@ -139,13 +156,18 @@ class EasyTierStatusCard extends StatelessWidget {
           tooltip: l10n.copy,
           onPressed: () => copyToClipboard(context, ip),
         ),
-      if (canActivate)
+      if (canActivate) ...[
+        DashboardIconButton(
+          glyph: AppGlyphs.refresh,
+          tooltip: '刷新',
+          onPressed: onRefresh,
+        ),
         DashboardIconButton(
           glyph: AppGlyphs.bolt,
           tooltip: '激活检测',
           onPressed: onActivate,
-        )
-      else
+        ),
+      ] else
         DashboardIconButton(
           glyph: AppGlyphs.refresh,
           tooltip: '刷新',
@@ -163,7 +185,7 @@ class EasyTierStatusCard extends StatelessWidget {
     final loading = monitor.activating || node?.state == 'starting';
     final display = switch (node?.state) {
       'running' => node?.virtualIpv4 ?? '*.${node!.zone}',
-      'idle' => node!.name,
+      'idle' => '已休眠',
       _ => null,
     };
     return ConstrainedBox(
@@ -215,7 +237,7 @@ class EasyTierStatusCard extends StatelessWidget {
       return '订阅未包含 EasyTier';
     }
     return switch (node.state) {
-      'idle' => '订阅已生效 · 待按需激活',
+      'idle' => '订阅已生效 · 访问内网自动唤醒',
       'starting' => context.appLocalizations.easyTierPeersStarting,
       'running' => 'P2P 直连 ${node.p2pCount} · 中继 ${node.relayCount}',
       'failed' => node.error ?? context.appLocalizations.delayFailed,
