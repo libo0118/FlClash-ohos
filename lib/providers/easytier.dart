@@ -14,8 +14,7 @@ List<int> easyTierIdleTimeoutChoices(int current) =>
     : [current, ...easyTierIdleTimeoutOptions];
 
 String formatEasyTierIdleTimeout(int minutes) => switch (minutes) {
-  0 => '关闭（不自动休眠）',
-  3 => '3 分钟（默认）',
+  0 => '关闭',
   _ => '$minutes 分钟',
 };
 

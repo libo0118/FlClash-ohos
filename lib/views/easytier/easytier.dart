@@ -21,10 +21,12 @@ class EasyTierDetailsPage extends ConsumerStatefulWidget {
 
 class _EasyTierDetailsPageState extends ConsumerState<EasyTierDetailsPage> {
   EasyTierStatus? _statusNotifier;
+  late final ScrollController _scrollController;
 
   @override
   void initState() {
     super.initState();
+    _scrollController = sheetScrollController(context);
     runAfterFrame(() {
       if (!mounted) return;
       final notifier = ref.read(easyTierStatusProvider.notifier);
@@ -38,6 +40,7 @@ class _EasyTierDetailsPageState extends ConsumerState<EasyTierDetailsPage> {
   void dispose() {
     _statusNotifier?.leaveForeground();
     _statusNotifier = null;
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -59,6 +62,7 @@ class _EasyTierDetailsPageState extends ConsumerState<EasyTierDetailsPage> {
       ],
       body: EasyTierDetailsBody(
         monitor: monitor,
+        scrollController: _scrollController,
         onRefresh: monitor.loading
             ? null
             : () => unawaited(notifier.refresh(activate: false)),
@@ -77,12 +81,14 @@ class EasyTierDetailsBody extends StatelessWidget {
   const EasyTierDetailsBody({
     super.key,
     required this.monitor,
+    this.scrollController,
     this.onRefresh,
     this.onActivate,
     this.onSleepNow,
   });
 
   final EasyTierMonitorState monitor;
+  final ScrollController? scrollController;
   final VoidCallback? onRefresh;
   final VoidCallback? onActivate;
   final VoidCallback? onSleepNow;
@@ -97,6 +103,7 @@ class EasyTierDetailsBody extends StatelessWidget {
           Expanded(
             child: _EasyTierPrompt(
               monitor: monitor,
+              scrollController: scrollController,
               onRefresh: onRefresh,
               onActivate: onActivate,
             ),
@@ -115,6 +122,7 @@ class EasyTierDetailsBody extends StatelessWidget {
       bottom: context.listInsets.margin + context.bottomInset,
     );
     return CustomScrollView(
+      controller: scrollController,
       slivers: [
         SliverPadding(
           padding: padding,
@@ -142,11 +150,13 @@ class EasyTierDetailsBody extends StatelessWidget {
 class _EasyTierPrompt extends StatelessWidget {
   const _EasyTierPrompt({
     required this.monitor,
+    this.scrollController,
     this.onRefresh,
     this.onActivate,
   });
 
   final EasyTierMonitorState monitor;
+  final ScrollController? scrollController;
   final VoidCallback? onRefresh;
   final VoidCallback? onActivate;
 
@@ -197,6 +207,7 @@ class _EasyTierPrompt extends StatelessWidget {
     return Align(
       alignment: const Alignment(0, -0.2),
       child: SingleChildScrollView(
+        controller: scrollController,
         padding: context.listInsets.page(
           top: context.contentTopPadding,
           bottom: context.listInsets.margin,
@@ -260,21 +271,12 @@ class _EasyTierNodeSliver extends ConsumerWidget {
       ..sort(_comparePeers);
     return SliverMainAxisGroup(
       slivers: [
-        SliverToBoxAdapter(
-          child: Column(
-            children: [
-              _EasyTierHeroCard(node: node),
-              _EasyTierDeviceSection(node: node),
-              _EasyTierIdleSection(node: node, onSleepNow: onSleepNow),
-            ],
-          ),
-        ),
+        SliverToBoxAdapter(child: _EasyTierHeroCard(node: node)),
         if (node.peers.isEmpty)
           SliverToBoxAdapter(
             child: generateSection(
               title: l.meshDevices,
               items: [ListItem(title: Text(l.easyTierPeersEmpty))],
-              last: lastNode,
             ),
           )
         else ...[
@@ -283,16 +285,22 @@ class _EasyTierNodeSliver extends ConsumerWidget {
               title: 'P2P 直连 (${directPeers.length})',
               items: directPeers,
               itemBuilder: (peer) => _EasyTierPeerItem(peer: peer),
-              last: lastNode && relayPeers.isEmpty,
             ),
           if (relayPeers.isNotEmpty)
             generateSliverSection(
               title: '中继节点 (${relayPeers.length})',
               items: relayPeers,
               itemBuilder: (peer) => _EasyTierPeerItem(peer: peer),
-              last: lastNode,
             ),
         ],
+        SliverToBoxAdapter(
+          child: Column(
+            children: [
+              _EasyTierIdleSection(node: node, onSleepNow: onSleepNow),
+              _EasyTierDeviceSection(node: node, last: lastNode),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -308,9 +316,11 @@ class _EasyTierHeroCard extends ConsumerWidget {
     final colorScheme = context.colorScheme;
     final l = context.appLocalizations;
     final gap = cardSpacingOf(context, ref.watch(viewModeProvider));
-    final subtitle = node.name.isNotEmpty
-        ? '${node.name} · *.${node.zone}'
-        : '*.${node.zone}';
+    final subtitle = switch (node.virtualIpv4) {
+      final ipv4? when ipv4.isNotEmpty => '$ipv4 · *.${node.zone}',
+      _ when node.name.isNotEmpty => '${node.name} · *.${node.zone}',
+      _ => '*.${node.zone}',
+    };
     return Card(
       shape: AppShape.all(AppCorner.listGroup),
       padding: LargeCardInsets.narrow,
@@ -376,9 +386,10 @@ class _EasyTierHeroCard extends ConsumerWidget {
 }
 
 class _EasyTierDeviceSection extends StatelessWidget {
-  const _EasyTierDeviceSection({required this.node});
+  const _EasyTierDeviceSection({required this.node, this.last = false});
 
   final EasyTierNodeStatus node;
+  final bool last;
 
   @override
   Widget build(BuildContext context) {
@@ -397,6 +408,7 @@ class _EasyTierDeviceSection extends StatelessWidget {
     );
     return generateSection(
       title: l.tailnetThisDevice,
+      last: last,
       items: [
         if (node.hostname.isNotEmpty) copyRow(l.deviceName, node.hostname),
         if (node.virtualIpv4 case final ipv4?) copyRow('IPv4', ipv4),
@@ -428,11 +440,11 @@ class _EasyTierIdleSection extends ConsumerWidget {
       last: last,
       items: [
         ListItem<int>.options(
-          title: const Text('无内网流量自动休眠'),
+          title: const Text('自动休眠'),
           subtitle: Text(
             timeoutMinutes == 0
-                ? '已关闭自动休眠，节点将持续保持后台心跳'
-                : '连续 $timeoutMinutes 分钟无内网访问自动休眠，下次访问自动唤醒',
+                ? '已关闭，保持后台心跳'
+                : '无内网访问 $timeoutMinutes 分钟后休眠',
           ),
           options: easyTierIdleTimeoutChoices(timeoutMinutes),
           value: timeoutMinutes,
@@ -457,15 +469,15 @@ class _EasyTierIdleSection extends ConsumerWidget {
   static String _formatIdleSubtitle(EasyTierNodeStatus node) {
     final idleSeconds = node.idleSeconds;
     if (idleSeconds == null) {
-      return '停止节点心跳以节省电量，下次访问内网自动唤醒';
+      return '停止后台心跳，下次访问自动唤醒';
     }
     if (idleSeconds < 60) {
-      return '已无内网流量 $idleSeconds 秒 · 下次访问内网自动唤醒';
+      return '已空闲 $idleSeconds 秒，下次访问自动唤醒';
     }
     final mins = idleSeconds ~/ 60;
     final secs = idleSeconds % 60;
     final elapsed = secs == 0 ? '$mins 分' : '$mins 分 $secs 秒';
-    return '已无内网流量 $elapsed · 下次访问内网自动唤醒';
+    return '已空闲 $elapsed，下次访问自动唤醒';
   }
 }
 

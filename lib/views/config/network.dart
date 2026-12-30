@@ -597,7 +597,7 @@ class _EasyTierPowerSection extends ConsumerWidget {
       title: 'EasyTier',
       items: [
         ListItem<int>.options(
-          title: const Text('EasyTier 无流量自动休眠'),
+          title: const Text('自动休眠'),
           options: easyTierIdleTimeoutChoices(timeoutMinutes),
           value: timeoutMinutes,
           textBuilder: formatEasyTierIdleTimeout,

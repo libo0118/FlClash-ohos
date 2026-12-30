@@ -57,7 +57,12 @@ class _EasyTierDashboardTileState extends ConsumerState<EasyTierDashboardTile> {
       onActivate: monitor.loading
           ? null
           : () => unawaited(notifier.refresh(activate: true)),
-      onTap: () => BaseNavigator.push(context, const EasyTierDetailsPage()),
+      onTap: () => unawaited(
+        showNestedExtend<void>(
+          context,
+          builder: (_) => const EasyTierDetailsPage(),
+        ),
+      ),
     );
   }
 }
