@@ -462,6 +462,20 @@ class _AccessViewState extends ConsumerState<AccessView>
     );
   }
 
+  bool _watchEasyTierActive() {
+    if (!system.isOhos) return false;
+    return ref.watch(
+          groupsProvider.select(
+            (groups) => groups.any(
+              (group) => group.all.any(
+                (proxy) => proxy.type.toLowerCase() == 'easytier',
+              ),
+            ),
+          ),
+        ) ||
+        ref.watch(easyTierStatusProvider.select((state) => state.hasNodes));
+  }
+
   @override
   Widget build(BuildContext context) {
     final isLoading = ref.watch(loadingProvider(LoadingTag.access));
@@ -469,11 +483,7 @@ class _AccessViewState extends ConsumerState<AccessView>
     final accessControl = ref.watch(
       accessControlStateProvider.select(_withoutLists),
     );
-    final easyTierEnabled = system.isOhos
-        ? ref.watch(
-            appSettingProvider.select((state) => state.easyTier.enable),
-          )
-        : false;
+    final easyTierEnabled = _watchEasyTierActive();
     final packages = system.isOhos
         ? definedPackagesToList(ref.watch(definedPackagesProvider))
         : ref.watch(packagesProvider);
