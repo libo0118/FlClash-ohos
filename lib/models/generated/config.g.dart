@@ -393,6 +393,9 @@ _VpnProps _$VpnPropsFromJson(Map<String, dynamic> json) => _VpnProps(
           ?.map((e) => e as String)
           .toList() ??
       defaultUpstreamGatewayAnchors,
+  easyTierIdleTimeoutMinutes:
+      (json['easyTierIdleTimeoutMinutes'] as num?)?.toInt() ??
+      defaultEasyTierIdleTimeoutMinutes,
 );
 
 Map<String, dynamic> _$VpnPropsToJson(_VpnProps instance) => <String, dynamic>{
@@ -406,6 +409,7 @@ Map<String, dynamic> _$VpnPropsToJson(_VpnProps instance) => <String, dynamic>{
   'accessControlProps': instance.accessControlProps,
   'autoDirectOnUpstreamGateway': instance.autoDirectOnUpstreamGateway,
   'upstreamGatewayAnchors': instance.upstreamGatewayAnchors,
+  'easyTierIdleTimeoutMinutes': instance.easyTierIdleTimeoutMinutes,
 };
 
 _AuthenticationProps _$AuthenticationPropsFromJson(Map<String, dynamic> json) =>

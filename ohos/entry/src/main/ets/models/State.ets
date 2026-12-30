@@ -33,6 +33,7 @@ export class VpnOptions {
   autoDirectOnUpstreamGateway: boolean = true
   upstreamGatewayAnchors: string[] = []
   desiredMode: string = 'rule'
+  easyTierIdleTimeoutMinutes: number = 3
 
   constructor() {
   }

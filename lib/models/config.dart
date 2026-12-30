@@ -486,6 +486,8 @@ const defaultUpstreamGatewayAnchors = [
   '192.168.6.252:9090',
 ];
 
+const defaultEasyTierIdleTimeoutMinutes = 3;
+
 @freezed
 abstract class VpnProps with _$VpnProps {
   const factory VpnProps({
@@ -499,6 +501,7 @@ abstract class VpnProps with _$VpnProps {
     @Default(defaultAccessControlProps) AccessControlProps accessControlProps,
     @Default(true) bool autoDirectOnUpstreamGateway,
     @Default(defaultUpstreamGatewayAnchors) List<String> upstreamGatewayAnchors,
+    @Default(defaultEasyTierIdleTimeoutMinutes) int easyTierIdleTimeoutMinutes,
   }) = _VpnProps;
 
   factory VpnProps.fromJson(Map<String, Object?>? json) =>

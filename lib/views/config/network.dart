@@ -9,6 +9,7 @@ import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/providers/easytier.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/views/config/override.dart';
 import 'package:fl_clash/views/config/tun.dart';
@@ -578,7 +579,36 @@ class VpnSections extends ConsumerWidget {
           ].join('\n'),
         ),
         if (system.isOhos) const _UpstreamAnchorSection(),
+        if (system.isOhos) const _EasyTierPowerSection(),
       ],
+    );
+  }
+}
+
+class _EasyTierPowerSection extends ConsumerWidget {
+  const _EasyTierPowerSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final timeoutMinutes = ref.watch(
+      vpnSettingProvider.select((state) => state.easyTierIdleTimeoutMinutes),
+    );
+    return generateSection(
+      title: 'EasyTier',
+      items: [
+        ListItem<int>.options(
+          title: const Text('EasyTier 无流量自动休眠'),
+          options: easyTierIdleTimeoutChoices(timeoutMinutes),
+          value: timeoutMinutes,
+          textBuilder: formatEasyTierIdleTimeout,
+          onChanged: (value) => unawaited(
+            ref
+                .read(easyTierStatusProvider.notifier)
+                .updateIdleTimeoutMinutes(value),
+          ),
+        ),
+      ],
+      footer: '连续指定时间无内网访问后自动关闭 EasyTier 节点心跳省电，下次访问内网自动唤醒',
     );
   }
 }

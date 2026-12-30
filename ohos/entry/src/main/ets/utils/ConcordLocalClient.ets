@@ -64,6 +64,12 @@ interface ConfigPatchModeParams {
   mode: string
 }
 
+interface EasyTierStatusParams {
+  activate: boolean
+  sleep: boolean
+  idleTimeoutSecs?: number
+}
+
 interface ReplaySourceParam {
   replay: Object
 }
@@ -307,6 +313,26 @@ export default class ConcordLocalClient {
     }
     const mode = readStringField(res as Record<string, Object>, 'mode').trim().toLowerCase()
     return mode.length > 0 ? mode : null
+  }
+
+  async configureEasyTierIdle(timeoutSecs: number): Promise<void> {
+    const normalized = Number.isFinite(timeoutSecs) && timeoutSecs >= 0
+      ? Math.floor(timeoutSecs)
+      : 180
+    const params: EasyTierStatusParams = {
+      activate: false,
+      sleep: false,
+      idleTimeoutSecs: normalized,
+    }
+    await this.call('easytier.status', params, 5000)
+  }
+
+  async sleepEasyTier(): Promise<void> {
+    const params: EasyTierStatusParams = {
+      activate: false,
+      sleep: true,
+    }
+    await this.call('easytier.status', params, 5000)
   }
 
   async applyReplay(replay: Object): Promise<void> {

@@ -27,6 +27,7 @@ const NET_ANY6 = '::'
 const DEFAULT_OHOS_MTU = 1400
 const ANCHOR_PROBE_TIMEOUT_MS = 500
 const ANCHOR_DEBOUNCE_MS = 300
+const DEFAULT_EASYTIER_IDLE_TIMEOUT_MINUTES = 3
 
 interface SocketEndpoint {
   socketPath: string
@@ -98,6 +99,13 @@ function normalizeMode(raw: string | undefined): string | null {
     return mode
   }
   return null
+}
+
+function sanitizeIdleTimeoutMinutes(raw: number | undefined): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+    return DEFAULT_EASYTIER_IDLE_TIMEOUT_MINUTES
+  }
+  return Math.floor(raw)
 }
 
 function parseIpv4ToUint32(ip: string): number | null {
@@ -287,6 +295,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
   private autoDirectEnabled: boolean = true
   private upstreamAnchors: string[] = []
   private desiredUserMode: string = 'rule'
+  private easyTierIdleTimeoutMinutes: number = DEFAULT_EASYTIER_IDLE_TIMEOUT_MINUTES
   private anchorBypassActive: boolean = false
   private anchorHitAddress: string = ''
   private manualOverridePaused: boolean = false
@@ -503,6 +512,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
           this.anchorHitAddress = matchedAnchor
           this.recordDiagnostic('AutoDirect', 'info', `命中上游旁路由 ${matchedAnchor}，自动切换直连模式`)
           this.publishAnchorBypass(true, matchedAnchor)
+          this.concord.sleepEasyTier().catch(() => {})
         } catch (err) {
           this.recordDiagnostic(
             'AutoDirect',
@@ -826,6 +836,15 @@ export default class VpnExtAbility extends VpnExtensionAbility {
         if (optMode !== null && (!this.anchorBypassActive || parsed.pauseAnchorBypass === true || optMode !== 'direct')) {
           this.desiredUserMode = optMode
         }
+        if (typeof opts.easyTierIdleTimeoutMinutes === 'number') {
+          const nextIdleMinutes = sanitizeIdleTimeoutMinutes(opts.easyTierIdleTimeoutMinutes)
+          if (this.easyTierIdleTimeoutMinutes !== nextIdleMinutes) {
+            this.easyTierIdleTimeoutMinutes = nextIdleMinutes
+            if (this.coreStarted && !this.destroyed) {
+              this.concord.configureEasyTierIdle(nextIdleMinutes * 60).catch(() => {})
+            }
+          }
+        }
       }
       const stateMode = normalizeMode(parsed.mode)
       if (stateMode !== null && (!this.anchorBypassActive || parsed.pauseAnchorBypass === true || stateMode !== 'direct')) {
@@ -862,6 +881,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
     const easyTierEnabled = vpnOptions.easyTierEnabled === true
     this.autoDirectEnabled = vpnOptions.autoDirectOnUpstreamGateway !== false
     this.upstreamAnchors = sanitizeAnchorList(vpnOptions.upstreamGatewayAnchors)
+    this.easyTierIdleTimeoutMinutes = sanitizeIdleTimeoutMinutes(vpnOptions.easyTierIdleTimeoutMinutes)
     const startDesiredMode = normalizeMode(vpnOptions.desiredMode)
     if (startDesiredMode !== null) {
       this.desiredUserMode = startDesiredMode
@@ -968,6 +988,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
             this.scheduleAnchorEvaluation(snapshotToEval, true)
           }
         }
+        this.concord.configureEasyTierIdle(this.easyTierIdleTimeoutMinutes * 60).catch(() => {})
         this.runTime = runTime !== 0 ? runTime : Date.now()
         new VpnCardManager(this.context).publish('connected', false)
         this.recordDiagnostic('VPN', 'info', '启动完成')
@@ -999,6 +1020,7 @@ export default class VpnExtAbility extends VpnExtensionAbility {
       }
       try {
         await this.concord.quickSetup(initParams, setupParams)
+        this.concord.configureEasyTierIdle(this.easyTierIdleTimeoutMinutes * 60).catch(() => {})
         if (this.anchorBypassActive && !this.manualOverridePaused && this.tunStarted) {
           await this.concord.patchMode('direct').catch(() => {})
         }

@@ -529,8 +529,8 @@ export default class ServicePlugin implements FlutterPlugin, MethodCallHandler, 
     if (this.obsActiveOptions === null) return true
     try {
       // Intentionally excludes desiredMode / autoDirectOnUpstreamGateway /
-      // upstreamGatewayAnchors because they apply live via syncState without
-      // rebuilding the TUN interface.
+      // upstreamGatewayAnchors / easyTierIdleTimeoutMinutes because they apply
+      // live via syncState without rebuilding the TUN interface.
       return JSON.stringify(this.obsActiveOptions.accessControlProps) !== JSON.stringify(next.accessControlProps) ||
         this.obsActiveOptions.enable !== next.enable ||
         this.obsActiveOptions.ipv6 !== next.ipv6 ||

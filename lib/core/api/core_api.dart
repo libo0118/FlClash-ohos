@@ -416,5 +416,9 @@ abstract interface class CoreApi {
 
   Future<void> fetchMitmModule({String? name});
 
-  Future<EasyTierStatusSnapshot> getEasyTierStatus({bool activate = false});
+  Future<EasyTierStatusSnapshot> getEasyTierStatus({
+    bool activate = false,
+    bool sleep = false,
+    int? idleTimeoutSecs,
+  });
 }

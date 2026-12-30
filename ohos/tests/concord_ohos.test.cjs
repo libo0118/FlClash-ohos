@@ -255,6 +255,60 @@ function testUpstreamAnchorAutoDirectContract() {
   assert.match(coreGeneral, /preserveMode/, 'core_general.dart must support preserveMode to avoid polluting persisted mode')
 }
 
+function testEasyTierIdleSleepAndTcp6Contract() {
+  const patch = fs.readFileSync(path.join(repoRoot, '.github/concord-ohos.patch'), 'utf8')
+  assert.match(patch, /DEFAULT_EASYTIER_IDLE_TIMEOUT_SECS:\s*u64\s*=\s*180\b/, 'patch must default EASYTIER_IDLE_TIMEOUT_SECS to 180s')
+  assert.match(patch, /EASYTIER_IDLE_TIMEOUT_SECS/, 'patch must define EASYTIER_IDLE_TIMEOUT_SECS')
+  assert.match(patch, /Outcome::IdleSleep/, 'patch must implement Outcome::IdleSleep')
+  assert.match(patch, /async fn from_stack\(/, 'patch must wire activity touch inside from_stack')
+  assert.match(patch, /pub sleep:\s*bool/, 'patch must add sleep parameter to easytier.status')
+  assert.match(patch, /pub idle_timeout_secs:\s*Option<u64>/, 'patch must add idle_timeout_secs parameter to easytier.status')
+  assert.match(patch, /diff --git a\/crates\/proxy\/src\/easytier\/underlay\.rs/, 'patch must touch underlay.rs')
+  assert.match(patch, /\+\s*own\.ipv6\s*=\s*true;/, 'patch must enable own.ipv6 = true for EasyTier underlay P2P TCP6')
+
+  // Guard libconcord_easytier.so cache boundary: only the 3 expected plugins/easytier files may appear.
+  const pluginFiles = [...patch.matchAll(/^diff --git a\/(plugins\/easytier\/[^\s]+) /gm)].map((m) => m[1]).sort()
+  assert.deepEqual(
+    pluginFiles,
+    ['plugins/easytier/build.rs', 'plugins/easytier/src/instance.rs', 'plugins/easytier/src/lib.rs'],
+    `unexpected plugins/easytier edits in patch: ${pluginFiles.join(', ')}`,
+  )
+
+  const stateSrc = readEts('models/State.ets')
+  assert.match(stateSrc, /easyTierIdleTimeoutMinutes:\s*number\s*=\s*3\b/, 'State.ets must default easyTierIdleTimeoutMinutes to 3')
+
+  const pluginSrc = readEts('plugins/ServicePlugin.ets')
+  const changedMatch = pluginSrc.match(/private vpnOptionsChanged\s*\([^)]*\)[^{]*\{([\s\S]*?)^\s{2}\}/m)
+  assert.ok(changedMatch, 'ServicePlugin.ets must define vpnOptionsChanged')
+  const changedBody = changedMatch[1].replace(/\/\/[^\n]*/g, '')
+  assert.ok(
+    !changedBody.includes('easyTierIdleTimeoutMinutes'),
+    'vpnOptionsChanged must not rebuild TUN when easyTierIdleTimeoutMinutes changes',
+  )
+
+  const concordClient = readEts('utils/ConcordLocalClient.ets')
+  assert.match(concordClient, /async\s+configureEasyTierIdle\s*\(/, 'ConcordLocalClient must expose configureEasyTierIdle')
+  assert.match(concordClient, /async\s+sleepEasyTier\s*\(/, 'ConcordLocalClient must expose sleepEasyTier')
+  assert.match(concordClient, /'easytier\.status'/, 'ConcordLocalClient idle/sleep RPC must call easytier.status')
+
+  const vpnSrc = readEts('extensionAbility/VpnExtAbility.ets')
+  assert.match(vpnSrc, /easyTierIdleTimeoutMinutes/, 'VpnExtAbility must track easyTierIdleTimeoutMinutes')
+  assert.match(vpnSrc, /configureEasyTierIdle\s*\(/, 'VpnExtAbility must push configureEasyTierIdle to Concord')
+  assert.match(vpnSrc, /sleepEasyTier\s*\(/, 'VpnExtAbility must call sleepEasyTier when upstream anchor bypass activates')
+
+  const configDart = fs.readFileSync(path.join(repoRoot, 'lib/models/config.dart'), 'utf8')
+  assert.match(configDart, /const defaultEasyTierIdleTimeoutMinutes\s*=\s*3;/, 'config.dart must define defaultEasyTierIdleTimeoutMinutes = 3')
+
+  const providerDart = fs.readFileSync(path.join(repoRoot, 'lib/providers/easytier.dart'), 'utf8')
+  assert.match(providerDart, /const easyTierIdleTimeoutOptions\s*=\s*\[1,\s*3,\s*5,\s*10,\s*15,\s*30,\s*0\];/, 'provider must expose preset idle timeout options')
+  assert.match(providerDart, /Future<void>\s+sleepNow\s*\(/, 'provider must expose sleepNow()')
+  assert.match(providerDart, /Future<void>\s+updateIdleTimeoutMinutes\s*\(/, 'provider must expose updateIdleTimeoutMinutes()')
+
+  const viewDart = fs.readFileSync(path.join(repoRoot, 'lib/views/easytier/easytier.dart'), 'utf8')
+  assert.match(viewDart, /sleepNow\s*\(/, 'EasyTier details view must invoke sleepNow()')
+  assert.match(viewDart, /updateIdleTimeoutMinutes\s*\(/, 'EasyTier details view must invoke updateIdleTimeoutMinutes()')
+}
+
 function testPrismUiPatchScript() {
   const scriptPath = path.join(repoRoot, '.github/patch-prism-ui-ohos.cjs')
   if (!fs.existsSync(scriptPath)) {
@@ -275,6 +329,7 @@ function main() {
     ['Native EasyTier cleanup (no legacy HAR/secret glue)', testNativeEasyTierNoLegacyGlue],
     ['VpnExtAbility Concord contract', testVpnExtAbilityConcordContract],
     ['Upstream anchor auto-direct contract', testUpstreamAnchorAutoDirectContract],
+    ['EasyTier idle sleep & tcp6 underlay contract', testEasyTierIdleSleepAndTcp6Contract],
     ['PowerManager & NotificationManager contracts', testPowerAndNotificationContracts],
     ['patch-prism-ui-ohos.cjs --check', testPrismUiPatchScript],
   ]

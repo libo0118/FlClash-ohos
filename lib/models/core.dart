@@ -328,6 +328,7 @@ abstract class VpnOptions with _$VpnOptions {
     @Default(true) bool autoDirectOnUpstreamGateway,
     @Default([]) List<String> upstreamGatewayAnchors,
     @Default('rule') String desiredMode,
+    @Default(3) int easyTierIdleTimeoutMinutes,
   }) = _VpnOptions;
 
   factory VpnOptions.fromJson(Map<String, Object?> json) =>
@@ -359,6 +360,7 @@ extension VpnOptionsExt on VpnOptions {
       autoDirectOnUpstreamGateway: true,
       upstreamGatewayAnchors: const [],
       desiredMode: 'rule',
+      easyTierIdleTimeoutMinutes: 3,
       accessControlProps: accessControl.enable
           ? AccessControlProps(
               enable: true,

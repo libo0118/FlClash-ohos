@@ -65,6 +65,9 @@ class _EasyTierDetailsPageState extends ConsumerState<EasyTierDetailsPage> {
         onActivate: monitor.loading
             ? null
             : () => unawaited(notifier.refresh(activate: true)),
+        onSleepNow: monitor.loading
+            ? null
+            : () => unawaited(notifier.sleepNow()),
       ),
     );
   }
@@ -76,21 +79,35 @@ class EasyTierDetailsBody extends StatelessWidget {
     required this.monitor,
     this.onRefresh,
     this.onActivate,
+    this.onSleepNow,
   });
 
   final EasyTierMonitorState monitor;
   final VoidCallback? onRefresh;
   final VoidCallback? onActivate;
+  final VoidCallback? onSleepNow;
 
   @override
   Widget build(BuildContext context) {
     final nodes = monitor.snapshot.nodes;
     final runningNodes = nodes.where((n) => n.state == 'running').toList();
     if (runningNodes.isEmpty) {
-      return _EasyTierPrompt(
-        monitor: monitor,
-        onRefresh: onRefresh,
-        onActivate: onActivate,
+      return Column(
+        children: [
+          Expanded(
+            child: _EasyTierPrompt(
+              monitor: monitor,
+              onRefresh: onRefresh,
+              onActivate: onActivate,
+            ),
+          ),
+          Padding(
+            padding: context.listInsets.page(
+              bottom: context.listInsets.margin + context.bottomInset,
+            ),
+            child: const _EasyTierIdleSection(last: true),
+          ),
+        ],
       );
     }
     final padding = context.listInsets.page(
@@ -111,6 +128,7 @@ class EasyTierDetailsBody extends StatelessWidget {
                 _EasyTierNodeSliver(
                   node: runningNodes[i],
                   lastNode: i == runningNodes.length - 1,
+                  onSleepNow: onSleepNow,
                 ),
               ],
             ],
@@ -157,7 +175,7 @@ class _EasyTierPrompt extends StatelessWidget {
       'idle' => (
         TailnetPhase.idle,
         '待按需激活',
-        '订阅中的 ${node!.name}（*.${node.zone}）已生效，未触发流量前保持零内存占用。',
+        '订阅中的 ${node!.name}（*.${node.zone}）已就绪，休眠状态下零心跳与零内存占用，访问内网时自动唤醒。',
         TonalButton(
           size: TonalButtonSize.bar,
           label: '激活并检测 P2P',
@@ -181,7 +199,7 @@ class _EasyTierPrompt extends StatelessWidget {
       child: SingleChildScrollView(
         padding: context.listInsets.page(
           top: context.contentTopPadding,
-          bottom: context.bottomInset + context.listInsets.margin,
+          bottom: context.listInsets.margin,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -214,10 +232,15 @@ class _EasyTierPrompt extends StatelessWidget {
 }
 
 class _EasyTierNodeSliver extends ConsumerWidget {
-  const _EasyTierNodeSliver({required this.node, required this.lastNode});
+  const _EasyTierNodeSliver({
+    required this.node,
+    required this.lastNode,
+    this.onSleepNow,
+  });
 
   final EasyTierNodeStatus node;
   final bool lastNode;
+  final VoidCallback? onSleepNow;
 
   static int _comparePeers(EasyTierPeerStatus a, EasyTierPeerStatus b) {
     final la = a.latencyMs;
@@ -242,6 +265,7 @@ class _EasyTierNodeSliver extends ConsumerWidget {
             children: [
               _EasyTierHeroCard(node: node),
               _EasyTierDeviceSection(node: node),
+              _EasyTierIdleSection(node: node, onSleepNow: onSleepNow),
             ],
           ),
         ),
@@ -379,6 +403,69 @@ class _EasyTierDeviceSection extends StatelessWidget {
         copyRow(l.domain, '*.${node.zone}'),
       ],
     );
+  }
+}
+
+class _EasyTierIdleSection extends ConsumerWidget {
+  const _EasyTierIdleSection({
+    this.node,
+    this.onSleepNow,
+    this.last = false,
+  });
+
+  final EasyTierNodeStatus? node;
+  final VoidCallback? onSleepNow;
+  final bool last;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final timeoutMinutes = ref.watch(
+      vpnSettingProvider.select((state) => state.easyTierIdleTimeoutMinutes),
+    );
+    final runningNode = node;
+    return generateSection(
+      title: '休眠与省电',
+      last: last,
+      items: [
+        ListItem<int>.options(
+          title: const Text('无内网流量自动休眠'),
+          subtitle: Text(
+            timeoutMinutes == 0
+                ? '已关闭自动休眠，节点将持续保持后台心跳'
+                : '连续 $timeoutMinutes 分钟无内网访问自动休眠，下次访问自动唤醒',
+          ),
+          options: easyTierIdleTimeoutChoices(timeoutMinutes),
+          value: timeoutMinutes,
+          textBuilder: formatEasyTierIdleTimeout,
+          onChanged: (value) => unawaited(
+            ref
+                .read(easyTierStatusProvider.notifier)
+                .updateIdleTimeoutMinutes(value),
+          ),
+        ),
+        if (runningNode != null)
+          ListItem(
+            leading: const GlyphIcon(AppGlyphs.power),
+            title: const Text('立即休眠'),
+            subtitle: Text(_formatIdleSubtitle(runningNode)),
+            onTap: onSleepNow,
+          ),
+      ],
+    );
+  }
+
+  static String _formatIdleSubtitle(EasyTierNodeStatus node) {
+    final idleSeconds = node.idleSeconds;
+    if (idleSeconds == null) {
+      return '停止节点心跳以节省电量，下次访问内网自动唤醒';
+    }
+    if (idleSeconds < 60) {
+      return '已无内网流量 $idleSeconds 秒 · 下次访问内网自动唤醒';
+    }
+    final mins = idleSeconds ~/ 60;
+    final secs = idleSeconds % 60;
+    final elapsed = secs == 0 ? '$mins 分' : '$mins 分 $secs 秒';
+    return '已无内网流量 $elapsed · 下次访问内网自动唤醒';
   }
 }
 

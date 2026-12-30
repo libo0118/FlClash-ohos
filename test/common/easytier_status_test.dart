@@ -1,6 +1,7 @@
 import 'package:fl_clash/core/api/dto.dart';
 import 'package:fl_clash/manager/core_manager.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/easytier.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -32,6 +33,8 @@ void main() {
       expect(node.name, 'EasyTier');
       expect(node.state, 'idle');
       expect(node.virtualIpv4, isNull);
+      expect(node.idleTimeoutSecs, 180);
+      expect(node.idleSeconds, isNull);
       expect(node.peers, isEmpty);
     });
 
@@ -149,6 +152,70 @@ void main() {
       final node = snapshot.primary!;
       expect(node.state, 'failed');
       expect(node.error, 'libconcord_easytier.so failed to load');
+    });
+
+    test('parses idleTimeoutSecs and idleSeconds with value equality', () {
+      final running = EasyTierStatusSnapshot.fromJson({
+        'nodes': [
+          {
+            'name': 'EasyTier',
+            'state': 'running',
+            'zone': 'et.net',
+            'virtualIpv4': '10.66.66.2',
+            'hostname': 'FlClash-ohos',
+            'p2pCount': 1,
+            'relayCount': 0,
+            'idleTimeoutSecs': 300,
+            'idleSeconds': 42,
+            'error': null,
+            'peers': const [],
+          },
+        ],
+      });
+      final node = running.primary!;
+      expect(node.idleTimeoutSecs, 300);
+      expect(node.idleSeconds, 42);
+
+      final differentIdle = EasyTierStatusSnapshot.fromJson({
+        'nodes': [
+          {
+            'name': 'EasyTier',
+            'state': 'running',
+            'zone': 'et.net',
+            'virtualIpv4': '10.66.66.2',
+            'hostname': 'FlClash-ohos',
+            'p2pCount': 1,
+            'relayCount': 0,
+            'idleTimeoutSecs': 300,
+            'idleSeconds': 43,
+            'error': null,
+            'peers': const [],
+          },
+        ],
+      });
+      expect(running, isNot(equals(differentIdle)));
+
+      final disabled = EasyTierStatusSnapshot.fromJson({
+        'nodes': [
+          {
+            'name': 'EasyTier',
+            'state': 'idle',
+            'zone': 'et.net',
+            'idleTimeoutSecs': 0,
+            'peers': const [],
+          },
+        ],
+      });
+      expect(disabled.primary!.idleTimeoutSecs, 0);
+      expect(disabled.primary!.idleSeconds, isNull);
+    });
+
+    test('formats EasyTier idle timeout options cleanly', () {
+      expect(formatEasyTierIdleTimeout(0), '关闭（不自动休眠）');
+      expect(formatEasyTierIdleTimeout(3), '3 分钟（默认）');
+      expect(formatEasyTierIdleTimeout(10), '10 分钟');
+      expect(easyTierIdleTimeoutChoices(3), easyTierIdleTimeoutOptions);
+      expect(easyTierIdleTimeoutChoices(7), [7, ...easyTierIdleTimeoutOptions]);
     });
 
     test('AppSettingProps ignores legacy easyTier key on deserialization', () {

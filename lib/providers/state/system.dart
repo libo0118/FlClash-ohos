@@ -401,6 +401,7 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
     autoDirectOnUpstreamGateway: vpnSetting.autoDirectOnUpstreamGateway,
     upstreamGatewayAnchors: vpnSetting.upstreamGatewayAnchors,
     desiredMode: desiredMode,
+    easyTierIdleTimeoutMinutes: vpnSetting.easyTierIdleTimeoutMinutes,
   );
 }
 

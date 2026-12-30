@@ -1315,6 +1315,8 @@ class EasyTierNodeStatus {
   final String hostname;
   final int p2pCount;
   final int relayCount;
+  final int idleTimeoutSecs;
+  final int? idleSeconds;
   final String? error;
   final List<EasyTierPeerStatus> peers;
 
@@ -1326,6 +1328,8 @@ class EasyTierNodeStatus {
     this.hostname = '',
     this.p2pCount = 0,
     this.relayCount = 0,
+    this.idleTimeoutSecs = 180,
+    this.idleSeconds,
     this.error,
     this.peers = const [],
   });
@@ -1337,6 +1341,8 @@ class EasyTierNodeStatus {
     final rawIp = (json['virtualIpv4'] as String?)?.trim();
     final rawZone = (json['zone'] as String?)?.trim();
     final rawError = (json['error'] as String?)?.trim();
+    final rawIdleTimeout = (json['idleTimeoutSecs'] as num?)?.toInt();
+    final rawIdleSeconds = (json['idleSeconds'] as num?)?.toInt();
     return EasyTierNodeStatus(
       name: json['name'] as String? ?? 'EasyTier',
       state: json['state'] as String? ?? 'idle',
@@ -1349,6 +1355,12 @@ class EasyTierNodeStatus {
       relayCount:
           (json['relayCount'] as num?)?.toInt() ??
           peers.where((p) => !p.isDirect).length,
+      idleTimeoutSecs: rawIdleTimeout != null && rawIdleTimeout >= 0
+          ? rawIdleTimeout
+          : 180,
+      idleSeconds: rawIdleSeconds != null && rawIdleSeconds >= 0
+          ? rawIdleSeconds
+          : null,
       error: rawError != null && rawError.isNotEmpty ? rawError : null,
       peers: peers,
     );
@@ -1365,6 +1377,8 @@ class EasyTierNodeStatus {
           other.hostname == hostname &&
           other.p2pCount == p2pCount &&
           other.relayCount == relayCount &&
+          other.idleTimeoutSecs == idleTimeoutSecs &&
+          other.idleSeconds == idleSeconds &&
           other.error == error &&
           listEquals(other.peers, peers);
 
@@ -1377,6 +1391,8 @@ class EasyTierNodeStatus {
     hostname,
     p2pCount,
     relayCount,
+    idleTimeoutSecs,
+    idleSeconds,
     error,
     Object.hashAll(peers),
   );

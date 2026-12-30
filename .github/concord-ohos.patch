@@ -57,10 +57,10 @@ index e68cf31..6d50715 100644
  
      #[test]
 diff --git a/crates/api/src/control/mesh.rs b/crates/api/src/control/mesh.rs
-index 98e750d..fd6ff92 100644
+index 98e750d..707ec7c 100644
 --- a/crates/api/src/control/mesh.rs
 +++ b/crates/api/src/control/mesh.rs
-@@ -112,6 +112,47 @@ impl Control {
+@@ -112,6 +112,54 @@ impl Control {
              .map(convert::mesh_ping)
              .map_err(|err| map_control_err(params.addr, Some(timeout_ms(patience)), err))
      }
@@ -69,9 +69,14 @@ index 98e750d..fd6ff92 100644
 +        &self,
 +        params: EasyTierStatusParams,
 +    ) -> Result<EasyTierStatus, ApiError> {
++        let control = concord_common::EasyTierControl {
++            activate: params.activate,
++            sleep: params.sleep,
++            idle_timeout_secs: params.idle_timeout_secs,
++        };
 +        let nodes = self
 +            .engine
-+            .easytier_status(params.activate)
++            .easytier_status(control)
 +            .await
 +            .into_iter()
 +            .map(|node| EasyTierNodeStatusDto {
@@ -88,6 +93,8 @@ index 98e750d..fd6ff92 100644
 +                p2p_count: node.p2p_count,
 +                relay_count: node.relay_count,
 +                error: node.error,
++                idle_timeout_secs: node.idle_timeout_secs,
++                idle_seconds: node.idle_seconds,
 +                peers: node
 +                    .peers
 +                    .into_iter()
@@ -109,29 +116,51 @@ index 98e750d..fd6ff92 100644
  
  #[cfg(test)]
 diff --git a/crates/common/src/lib.rs b/crates/common/src/lib.rs
-index dfd0fac..20a87c2 100644
+index dfd0fac..d4b6b32 100644
 --- a/crates/common/src/lib.rs
 +++ b/crates/common/src/lib.rs
-@@ -106,8 +106,9 @@ pub use flow::{
+@@ -106,8 +106,10 @@ pub use flow::{
  };
  #[cfg(feature = "io")]
  pub use outbound::{
 -    DialCx, DialEnv, Found, HostResolver, LookupIps, NodeDialer, Outbound, OutboundInfo,
 -    OutboundKind, SockOpts, SocketFactory, Underlay, arrange, candidates,
-+    DialCx, DialEnv, EasyTierNodeStatus, EasyTierPeerSnapshot, EasyTierState, Found, HostResolver,
-+    LookupIps, NodeDialer, Outbound, OutboundInfo, OutboundKind, SockOpts, SocketFactory, Underlay,
-+    arrange, candidates,
++    DialCx, DialEnv, EasyTierControl, EasyTierNodeStatus, EasyTierPeerSnapshot, EasyTierState,
++    Found, HostResolver, LookupIps, NodeDialer, Outbound, OutboundInfo, OutboundKind, SockOpts,
++    SocketFactory, Underlay, arrange, candidates, default_easytier_idle_timeout_secs,
++    set_default_easytier_idle_timeout_secs,
  };
  #[cfg(feature = "io")]
  pub use owned_tcp::{Guarded, OwnedTcp, TcpRead};
 diff --git a/crates/common/src/outbound.rs b/crates/common/src/outbound.rs
-index 589fa62..52e3677 100644
+index 589fa62..f1f7103 100644
 --- a/crates/common/src/outbound.rs
 +++ b/crates/common/src/outbound.rs
-@@ -147,6 +147,38 @@ pub struct Rematch {
+@@ -147,6 +147,61 @@ pub struct Rematch {
  }
  
  /// What a node is configured to have the device send its traffic through.
++use std::sync::atomic::{AtomicU64, Ordering};
++
++const DEFAULT_EASYTIER_IDLE_TIMEOUT_SECS: u64 = 180;
++static EASYTIER_IDLE_TIMEOUT_SECS: AtomicU64 = AtomicU64::new(DEFAULT_EASYTIER_IDLE_TIMEOUT_SECS);
++
++#[must_use]
++pub fn default_easytier_idle_timeout_secs() -> u64 {
++    EASYTIER_IDLE_TIMEOUT_SECS.load(Ordering::Acquire)
++}
++
++pub fn set_default_easytier_idle_timeout_secs(secs: u64) {
++    EASYTIER_IDLE_TIMEOUT_SECS.store(secs, Ordering::Release);
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct EasyTierControl {
++    pub activate: bool,
++    pub sleep: bool,
++    pub idle_timeout_secs: Option<u64>,
++}
++
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 +pub enum EasyTierState {
 +    Idle,
@@ -161,19 +190,22 @@ index 589fa62..52e3677 100644
 +    pub p2p_count: u32,
 +    pub relay_count: u32,
 +    pub error: Option<String>,
++    pub idle_timeout_secs: u64,
++    pub idle_seconds: Option<u64>,
 +    pub peers: Vec<EasyTierPeerSnapshot>,
 +}
 +
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  pub enum Underlay<'a> {
      /// The node itself, so its kind says whether that is direct.
-@@ -216,6 +248,11 @@ pub trait Outbound: Send + Sync + 'static {
+@@ -216,6 +271,12 @@ pub trait Outbound: Send + Sync + 'static {
      async fn exchange_dns(&self, _cx: &DialCx<'_>, _query: &[u8]) -> Option<io::Result<Vec<u8>>> {
          None
      }
 +
-+    /// Read-only runtime status for `OutboundKind::EasyTier` nodes; `None` for other protocols.
-+    async fn easytier_status(&self, _activate: bool) -> Option<EasyTierNodeStatus> {
++    /// Read-only runtime status (with optional on-demand wake/sleep/idle-timeout control)
++    /// for `OutboundKind::EasyTier` nodes; `None` for other protocols.
++    async fn easytier_status(&self, _control: EasyTierControl) -> Option<EasyTierNodeStatus> {
 +        None
 +    }
  }
@@ -369,24 +401,27 @@ index 44fa70e..d703863 100644
          _lib: None,
      }))
 diff --git a/crates/engine/src/engine/proxies.rs b/crates/engine/src/engine/proxies.rs
-index ca6c3b1..f619219 100644
+index ca6c3b1..373b664 100644
 --- a/crates/engine/src/engine/proxies.rs
 +++ b/crates/engine/src/engine/proxies.rs
-@@ -66,6 +66,23 @@ impl Engine {
+@@ -66,6 +66,26 @@ impl Engine {
              .unwrap_or_default()
      }
  
 +    pub async fn easytier_status(
 +        &self,
-+        activate: bool,
++        control: concord_common::EasyTierControl,
 +    ) -> Vec<concord_common::EasyTierNodeStatus> {
++        if let Some(secs) = control.idle_timeout_secs {
++            concord_common::set_default_easytier_idle_timeout_secs(secs);
++        }
 +        let Some(outbounds) = self.outbounds() else {
 +            return Vec::new();
 +        };
 +        let nodes = outbounds.easytier_outbounds();
 +        let mut statuses = Vec::with_capacity(nodes.len());
 +        for outbound in nodes {
-+            if let Some(status) = outbound.easytier_status(activate).await {
++            if let Some(status) = outbound.easytier_status(control).await {
 +                statuses.push(status);
 +            }
 +        }
@@ -493,10 +528,10 @@ index b3bd326..10a1415 100644
              { kind: unary, fun: probe_outbound_ip, name: "probe.outboundIp", exec: Concurrent, params: $crate::types::OutboundIpParams, result: $crate::types::OutboundIp, event: (), policy: None, cap: None }
              { kind: unary, fun: probe_services, name: "probe.services", exec: Concurrent, params: $crate::types::ServicesParams, result: $crate::types::ServiceList, event: (), policy: None, cap: None }
 diff --git a/crates/proto/src/types/mesh.rs b/crates/proto/src/types/mesh.rs
-index 47adb3d..0d6ee7a 100644
+index 47adb3d..297fbb7 100644
 --- a/crates/proto/src/types/mesh.rs
 +++ b/crates/proto/src/types/mesh.rs
-@@ -121,3 +121,48 @@ dto! {
+@@ -121,3 +121,56 @@ dto! {
          pub via: String,
      }
  }
@@ -514,6 +549,10 @@ index 47adb3d..0d6ee7a 100644
 +    pub struct EasyTierStatusParams {
 +        #[serde(default)]
 +        pub activate: bool,
++        #[serde(default)]
++        pub sleep: bool,
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        pub idle_timeout_secs: Option<u64>,
 +    }
 +
 +    pub struct EasyTierPeer {
@@ -538,6 +577,10 @@ index 47adb3d..0d6ee7a 100644
 +        pub relay_count: u32,
 +        #[serde(default)]
 +        pub error: Option<String>,
++        #[serde(default)]
++        pub idle_timeout_secs: u64,
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        pub idle_seconds: Option<u64>,
 +        pub peers: Vec<EasyTierPeer>,
 +    }
 +
@@ -546,13 +589,22 @@ index 47adb3d..0d6ee7a 100644
 +    }
 +}
 diff --git a/crates/proxy/src/easytier/generation.rs b/crates/proxy/src/easytier/generation.rs
-index 4a8dba9..b7ef443 100644
+index 4a8dba9..b295631 100644
 --- a/crates/proxy/src/easytier/generation.rs
 +++ b/crates/proxy/src/easytier/generation.rs
-@@ -120,6 +120,24 @@ impl Generation {
+@@ -19,6 +19,7 @@ use tokio::sync::{Notify, mpsc, watch};
+ use tokio::task::AbortHandle;
+ 
+ use super::handles::Handles;
++use super::lifecycle::ActivityClock;
+ use super::overlay::OverlayNode;
+ use super::underlay::Reach;
+ use crate::stack::{Stack, StackConfig, StackDriver, StackRecv, StackSend};
+@@ -120,12 +121,33 @@ impl Generation {
          read(&self.live).is_some()
      }
  
+-    pub(super) fn attach(self: &Arc<Self>, recv: StackRecv) {
 +    pub(super) fn current_ipv4(&self) -> Option<Ipv4Addr> {
 +        read(&self.live)
 +            .as_ref()
@@ -571,14 +623,116 @@ index 4a8dba9..b7ef443 100644
 +            .flatten()
 +    }
 +
-     pub(super) fn attach(self: &Arc<Self>, recv: StackRecv) {
++    pub(super) fn attach(self: &Arc<Self>, recv: StackRecv, activity: ActivityClock) {
          let live = read(&self.live);
          let Some(live) = live.as_ref() else { return };
+-        let pump = self
+-            .tasks
+-            .spawn(from_stack(Arc::downgrade(self), recv, self.notifier));
++        let pump = self.tasks.spawn(from_stack(
++            Arc::downgrade(self),
++            recv,
++            self.notifier,
++            activity,
++        ));
+         lock(&live.pumps).push(pump.abort_handle());
+     }
+ 
+@@ -409,7 +431,12 @@ async fn into_stack(
+     }
+ }
+ 
+-async fn from_stack(owner: Weak<Generation>, mut recv: StackRecv, notifier: Notifier) {
++async fn from_stack(
++    owner: Weak<Generation>,
++    mut recv: StackRecv,
++    notifier: Notifier,
++    activity: ActivityClock,
++) {
+     let mut pool = PacketBufPool::new(0);
+     loop {
+         let Ok(packets) = recv.recv(&mut pool).await else {
+@@ -426,7 +453,12 @@ async fn from_stack(owner: Weak<Generation>, mut recv: StackRecv, notifier: Noti
+                 notifier.send(&rest)
+             };
+             match sent {
+-                Io::Done(taken) => done += taken,
++                Io::Done(taken) => {
++                    if taken > 0 {
++                        activity.touch();
++                    }
++                    done += taken;
++                }
+                 Io::Again => writable.await,
+                 _ => return,
+             }
 diff --git a/crates/proxy/src/easytier/lifecycle.rs b/crates/proxy/src/easytier/lifecycle.rs
-index 051df03..43feb1a 100644
+index 051df03..b148cd3 100644
 --- a/crates/proxy/src/easytier/lifecycle.rs
 +++ b/crates/proxy/src/easytier/lifecycle.rs
-@@ -60,6 +60,13 @@ impl Spec {
+@@ -1,15 +1,18 @@
+ //! A node's runs. The first use starts one, a run that ends is replaced after mihomo's backoff,
+-//! and the outbound going away stops the last. A run is replaced only once the library has
+-//! confirmed the previous one stopped.
++//! an idle run sleeps once no overlay traffic flows for the configured timeout, and the outbound
++//! going away stops the last. A run is replaced only once the library has confirmed the previous
++//! one stopped.
+ 
+ use std::io;
+ use std::net::Ipv4Addr;
+ use std::path::PathBuf;
+ use std::sync::Arc;
+-use std::sync::atomic::{AtomicBool, Ordering};
+-use std::time::Duration;
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::time::{Duration, Instant};
+ 
+-use concord_common::{CoreError, DialCx, Tasks};
++use concord_common::{
++    CoreError, DialCx, EasyTierControl, Tasks, default_easytier_idle_timeout_secs,
++};
+ use concord_easytier_host::Library;
+ use concord_platform::HomeDir;
+ use tokio::sync::{Notify, watch};
+@@ -28,6 +31,37 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
+ 
+ const INSTANCE_ID_FILE: &str = "instance_id";
+ 
++/// Lock-free monotonic tracker for the last real overlay business packet / dial.
++#[derive(Clone)]
++pub(super) struct ActivityClock {
++    boot: Instant,
++    last_ms: Arc<AtomicU64>,
++}
++
++impl ActivityClock {
++    pub(super) fn new() -> Self {
++        Self {
++            boot: Instant::now(),
++            last_ms: Arc::new(AtomicU64::new(0)),
++        }
++    }
++
++    pub(super) fn touch(&self) {
++        let elapsed = u64::try_from(self.boot.elapsed().as_millis()).unwrap_or(u64::MAX);
++        self.last_ms.store(elapsed, Ordering::Relaxed);
++    }
++
++    pub(super) fn idle_duration(&self) -> Duration {
++        let now_ms = u64::try_from(self.boot.elapsed().as_millis()).unwrap_or(u64::MAX);
++        let last_ms = self.last_ms.load(Ordering::Relaxed);
++        Duration::from_millis(now_ms.saturating_sub(last_ms))
++    }
++
++    pub(super) fn idle_secs(&self) -> u64 {
++        self.idle_duration().as_secs()
++    }
++}
++
+ pub(super) struct Spec {
+     pub(super) egress: Egress,
+     pub(super) underlay: Underlay,
+@@ -60,8 +94,22 @@ impl Spec {
      }
  }
  
@@ -589,66 +743,399 @@ index 051df03..43feb1a 100644
 +    Failed(String),
 +}
 +
++pub(super) struct StatusSnapshot {
++    pub(super) state: RunState,
++    pub(super) idle_timeout_secs: u64,
++    pub(super) idle_seconds: Option<u64>,
++}
++
  #[derive(Clone)]
  enum State {
++    Idle,
      Starting,
-@@ -134,6 +141,33 @@ impl Runs {
+     Up(Arc<Generation>),
+     /// Between runs, with why the last one ended.
+@@ -76,6 +124,40 @@ struct Shared {
+     relink: Notify,
+     life: CancellationToken,
+     started: AtomicBool,
++    activity: ActivityClock,
++    idle_timeout_secs: AtomicU64,
++    wake: Notify,
++    wake_seq: AtomicU64,
++    sleep_now: Notify,
++    sleep_requested: AtomicBool,
++    idle_config_changed: Notify,
++}
++
++impl Shared {
++    fn request_wake(self: &Arc<Self>) {
++        self.activity.touch();
++        self.sleep_requested.store(false, Ordering::Release);
++        if matches!(&*self.state.borrow(), State::Up(_)) {
++            return;
++        }
++        self.wake_seq.fetch_add(1, Ordering::AcqRel);
++        self.wake.notify_one();
++        if !self.started.swap(true, Ordering::AcqRel) {
++            self.state.send_replace(State::Starting);
++            self.spec.tasks.spawn_to_end(run(self.clone()));
++        }
++    }
++
++    fn request_sleep(&self) {
++        if !self.started.load(Ordering::Acquire) {
++            return;
++        }
++        if matches!(&*self.state.borrow(), State::Idle | State::Broken(_)) {
++            return;
++        }
++        self.sleep_requested.store(true, Ordering::Release);
++        self.sleep_now.notify_one();
++    }
+ }
+ 
+ /// An outbound's hold on its node. Dropping it stops the node.
+@@ -89,16 +171,29 @@ impl Drop for Runs {
+ 
+ impl Runs {
+     pub(super) fn new(spec: Spec) -> Runs {
++        let activity = ActivityClock::new();
++        activity.touch();
+         Runs(Arc::new(Shared {
+             life: spec.tasks.child_token(),
+             spec,
+-            state: watch::Sender::new(State::Starting),
++            state: watch::Sender::new(State::Idle),
+             relink: Notify::new(),
+             started: AtomicBool::new(false),
++            activity,
++            idle_timeout_secs: AtomicU64::new(default_easytier_idle_timeout_secs()),
++            wake: Notify::new(),
++            wake_seq: AtomicU64::new(0),
++            sleep_now: Notify::new(),
++            sleep_requested: AtomicBool::new(false),
++            idle_config_changed: Notify::new(),
+         }))
+     }
+ 
+-    /// The running node, started if this is its first use.
++    pub(super) fn touch_activity(&self) {
++        self.0.activity.touch();
++    }
++
++    /// The running node, started or woken from idle sleep on demand.
+     pub(super) async fn current(&self, cx: &DialCx<'_>) -> io::Result<Arc<Generation>> {
+         let shared = &self.0;
+         // The node's own connections leave through its `dialer-proxy`, which may be what is barred.
+@@ -107,11 +202,14 @@ impl Runs {
+         {
+             return Err(CoreError::BarredNode(barred.to_string()).into());
+         }
+-        if !shared.started.swap(true, Ordering::AcqRel) {
+-            shared.spec.tasks.spawn_to_end(run(shared.clone()));
+-        }
++        shared.request_wake();
+         let mut state = shared.state.subscribe();
+-        let settled = state.wait_for(|state| !matches!(state, State::Starting));
++        // Close the narrow window where `watch_run` transitioned out of `State::Up` right after
++        // the first `request_wake` observed `State::Up`.
++        if matches!(&*state.borrow(), State::Idle | State::Starting) {
++            shared.request_wake();
++        }
++        let settled = state.wait_for(|state| !matches!(state, State::Starting | State::Idle));
+         let settled = match cx.remaining() {
+             Some(wait) => timeout(wait, settled).await.map_err(|_| {
+                 io::Error::new(io::ErrorKind::TimedOut, "the easytier node is not up yet")
+@@ -122,26 +220,137 @@ impl Runs {
+             .map_err(|_| io::Error::other("the easytier node was closed"))?
+             .clone();
+         match settled {
+-            State::Up(generation) => Ok(generation),
++            State::Up(generation) => {
++                shared.activity.touch();
++                Ok(generation)
++            }
+             State::Down(why) | State::Broken(why) => Err(io::Error::other(why.to_string())),
+-            State::Starting => Err(io::Error::other("the easytier node is not up yet")),
++            State::Starting | State::Idle => {
++                Err(io::Error::other("the easytier node is not up yet"))
++            }
+         }
+     }
+ 
+     /// Replaces a running node, whose sockets belong to the network that was.
++    /// Does not wake a sleeping/idle node.
+     pub(super) fn link_changed(&self) {
+         if matches!(&*self.0.state.borrow(), State::Up(_)) {
              self.0.relink.notify_one();
          }
      }
 +
-+    /// Inspects current run state. When `activate` is `false` and the node has not been started,
-+    /// returns [`RunState::Idle`] immediately without loading `libconcord_easytier` or spawning.
-+    pub(super) async fn status(&self, activate: bool) -> RunState {
++    /// Inspects current run state with optional on-demand idle-timeout update, sleep, or wake.
++    /// Never loads `libconcord_easytier` or wakes a sleeping node when `control.activate == false`.
++    pub(super) async fn status(&self, control: EasyTierControl) -> StatusSnapshot {
 +        let shared = &self.0;
-+        if !shared.started.load(Ordering::Acquire) {
-+            if !activate {
-+                return RunState::Idle;
-+            }
-+            if !shared.started.swap(true, Ordering::AcqRel) {
-+                shared.spec.tasks.spawn_to_end(run(shared.clone()));
-+            }
++        if let Some(secs) = control.idle_timeout_secs {
++            shared.idle_timeout_secs.store(secs, Ordering::Release);
++            shared.idle_config_changed.notify_one();
 +        }
-+        if activate && matches!(&*shared.state.borrow(), State::Starting) {
++        let idle_timeout_secs = shared.idle_timeout_secs.load(Ordering::Acquire);
++
++        if control.sleep {
++            if shared.started.load(Ordering::Acquire)
++                && !matches!(&*shared.state.borrow(), State::Idle | State::Broken(_))
++            {
++                shared.request_sleep();
++                let mut state = shared.state.subscribe();
++                let _ = timeout(
++                    Duration::from_millis(1500),
++                    state.wait_for(|s| matches!(s, State::Idle | State::Down(_) | State::Broken(_))),
++                )
++                .await;
++            }
++        } else if control.activate {
++            shared.request_wake();
 +            let mut state = shared.state.subscribe();
-+            let _ = timeout(
-+                Duration::from_millis(1500),
-+                state.wait_for(|s| !matches!(s, State::Starting)),
-+            )
-+            .await;
++            if matches!(&*state.borrow(), State::Starting | State::Idle) {
++                shared.request_wake();
++                let _ = timeout(
++                    Duration::from_millis(1500),
++                    state.wait_for(|s| !matches!(s, State::Starting | State::Idle)),
++                )
++                .await;
++            }
 +        }
-+        match shared.state.borrow().clone() {
-+            State::Starting => RunState::Starting,
-+            State::Up(generation) => RunState::Running(generation),
-+            State::Down(why) | State::Broken(why) => RunState::Failed(why.to_string()),
++
++        if !shared.started.load(Ordering::Acquire) {
++            return StatusSnapshot {
++                state: RunState::Idle,
++                idle_timeout_secs,
++                idle_seconds: None,
++            };
++        }
++
++        let current = shared.state.borrow().clone();
++        match current {
++            State::Idle => StatusSnapshot {
++                state: RunState::Idle,
++                idle_timeout_secs,
++                idle_seconds: None,
++            },
++            State::Starting => StatusSnapshot {
++                state: RunState::Starting,
++                idle_timeout_secs,
++                idle_seconds: None,
++            },
++            State::Up(generation) => StatusSnapshot {
++                state: RunState::Running(generation),
++                idle_timeout_secs,
++                idle_seconds: Some(shared.activity.idle_secs()),
++            },
++            State::Down(why) | State::Broken(why) => StatusSnapshot {
++                state: RunState::Failed(why.to_string()),
++                idle_timeout_secs,
++                idle_seconds: None,
++            },
 +        }
 +    }
  }
  
  enum Outcome {
+     Closed,
+     Relink,
++    IdleSleep(u64),
+     Ended { ran: bool },
+ }
+ 
++fn resume_from_sleep(shared: &Shared) -> bool {
++    shared.sleep_requested.store(false, Ordering::Release);
++    shared.activity.touch();
++    shared.state.send_replace(State::Starting);
++    true
++}
++
++async fn wait_for_wake(shared: &Shared, sleep_epoch: u64) -> bool {
++    if shared.wake_seq.load(Ordering::SeqCst) != sleep_epoch {
++        return resume_from_sleep(shared);
++    }
++    shared.state.send_replace(State::Idle);
++    loop {
++        let notified = shared.wake.notified();
++        tokio::pin!(notified);
++        notified.as_mut().enable();
++        if shared.wake_seq.load(Ordering::SeqCst) != sleep_epoch {
++            return resume_from_sleep(shared);
++        }
++        tokio::select! {
++            () = shared.life.cancelled() => {
++                shared
++                    .state
++                    .send_replace(State::Broken(Arc::from("the easytier node was closed")));
++                return false;
++            }
++            () = &mut notified => {
++                if shared.wake_seq.load(Ordering::SeqCst) != sleep_epoch {
++                    return resume_from_sleep(shared);
++                }
++                // Stale permit from before `sleep_epoch` — discard and keep sleeping.
++            }
++        }
++    }
++}
++
+ async fn run(shared: Arc<Shared>) {
+     let library = match shared.spec.tasks.spawn_blocking(Library::get).await {
+         Ok(Ok(library)) => library,
+@@ -172,6 +381,15 @@ async fn run(shared: Arc<Shared>) {
+     ));
+     let mut backoff = MIN_BACKOFF;
+     loop {
++        if shared.sleep_requested.swap(false, Ordering::AcqRel) {
++            let sleep_epoch = shared.wake_seq.load(Ordering::SeqCst);
++            if !wait_for_wake(&shared, sleep_epoch).await {
++                return;
++            }
++            backoff = MIN_BACKOFF;
++            continue;
++        }
++        shared.activity.touch();
+         let unstarted = library.instance();
+         let (generation, from_stack) = Generation::new(
+             unstarted.notifier(),
+@@ -197,7 +415,7 @@ async fn run(shared: Arc<Shared>) {
+                 Outcome::Ended { ran: false }
+             }
+             Ok(instance) => {
+-                generation.attach(from_stack);
++                generation.attach(from_stack, shared.activity.clone());
+                 let outcome = watch_run(&shared, &generation).await;
+                 // easytier-core's stop talks to its peers and waits for its sockets to close, so
+                 // the run keeps them until it returns, as mihomo closes its host second.
+@@ -218,19 +436,31 @@ async fn run(shared: Arc<Shared>) {
+                 backoff = MIN_BACKOFF;
+                 continue;
+             }
++            Outcome::IdleSleep(sleep_epoch) => {
++                if !wait_for_wake(&shared, sleep_epoch).await {
++                    return;
++                }
++                backoff = MIN_BACKOFF;
++                continue;
++            }
+             Outcome::Ended { ran } => {
+                 if ran {
+                     backoff = MIN_BACKOFF;
+                 }
+             }
+         }
+-        if shared
+-            .life
+-            .run_until_cancelled(sleep(backoff))
+-            .await
+-            .is_none()
+-        {
+-            return;
++        let go_sleep = tokio::select! {
++            () = shared.life.cancelled() => return,
++            () = shared.sleep_now.notified() => shared.sleep_requested.swap(false, Ordering::AcqRel),
++            () = sleep(backoff) => false,
++        };
++        if go_sleep {
++            let sleep_epoch = shared.wake_seq.load(Ordering::SeqCst);
++            if !wait_for_wake(&shared, sleep_epoch).await {
++                return;
++            }
++            backoff = MIN_BACKOFF;
++            continue;
+         }
+         backoff = (backoff * 2).min(MAX_BACKOFF);
+     }
+@@ -238,6 +468,12 @@ async fn run(shared: Arc<Shared>) {
+ 
+ async fn watch_run(shared: &Shared, generation: &Arc<Generation>) -> Outcome {
+     let name = shared.spec.egress.name();
++    if shared.sleep_requested.swap(false, Ordering::AcqRel) {
++        tracing::info!("[EasyTier]({name}) sleep requested before ready, entering sleep");
++        let sleep_epoch = shared.wake_seq.load(Ordering::SeqCst);
++        shared.state.send_replace(State::Starting);
++        return Outcome::IdleSleep(sleep_epoch);
++    }
+     let mut phase = generation.phase();
+     let mut ran = false;
+     loop {
+@@ -247,6 +483,7 @@ async fn watch_run(shared: &Shared, generation: &Arc<Generation>) -> Outcome {
+             Phase::Running(id) => {
+                 if !ran {
+                     ran = true;
++                    shared.activity.touch();
+                     if let Err(err) = shared.spec.save_id(id) {
+                         tracing::warn!("[EasyTier]({name}) can't keep the instance id: {err}");
+                     }
+@@ -260,6 +497,12 @@ async fn watch_run(shared: &Shared, generation: &Arc<Generation>) -> Outcome {
+                 return Outcome::Ended { ran };
+             }
+         }
++        let timeout_secs = shared.idle_timeout_secs.load(Ordering::Acquire);
++        let idle_wait = if ran && timeout_secs > 0 {
++            Duration::from_secs(timeout_secs).saturating_sub(shared.activity.idle_duration())
++        } else {
++            Duration::ZERO
++        };
+         tokio::select! {
+             () = shared.life.cancelled() => {
+                 shared.state.send_replace(State::Broken(Arc::from("the easytier node was closed")));
+@@ -269,6 +512,26 @@ async fn watch_run(shared: &Shared, generation: &Arc<Generation>) -> Outcome {
+                 shared.state.send_replace(State::Starting);
+                 return Outcome::Relink;
+             }
++            () = shared.sleep_now.notified() => {
++                if shared.sleep_requested.swap(false, Ordering::AcqRel) {
++                    tracing::info!("[EasyTier]({name}) sleep requested, entering sleep");
++                    let sleep_epoch = shared.wake_seq.load(Ordering::SeqCst);
++                    shared.state.send_replace(State::Starting);
++                    return Outcome::IdleSleep(sleep_epoch);
++                }
++            }
++            () = shared.idle_config_changed.notified() => {}
++            () = sleep(idle_wait), if ran && timeout_secs > 0 => {
++                let idle_secs = shared.activity.idle_secs();
++                if idle_secs >= timeout_secs {
++                    tracing::info!(
++                        "[EasyTier]({name}) idle for {idle_secs}s (limit {timeout_secs}s), entering sleep"
++                    );
++                    let sleep_epoch = shared.wake_seq.load(Ordering::SeqCst);
++                    shared.state.send_replace(State::Starting);
++                    return Outcome::IdleSleep(sleep_epoch);
++                }
++            }
+             changed = phase.changed() => {
+                 if changed.is_err() {
+                     return Outcome::Ended { ran };
 diff --git a/crates/proxy/src/easytier/mod.rs b/crates/proxy/src/easytier/mod.rs
-index 7cbbc02..117c7e9 100644
+index 7cbbc02..95dfed7 100644
 --- a/crates/proxy/src/easytier/mod.rs
 +++ b/crates/proxy/src/easytier/mod.rs
-@@ -19,14 +19,14 @@ use std::sync::Arc;
+@@ -19,14 +19,15 @@ use std::sync::Arc;
  
  use async_trait::async_trait;
  use concord_common::{
 -    Address, BoxStream, DialCx, HostResolver, Initiator, IpVersion, Outbound, OutboundInfo,
 -    OutboundKind, PacketSession, UdpIp,
-+    Address, BoxStream, DialCx, EasyTierNodeStatus, EasyTierPeerSnapshot, EasyTierState,
-+    HostResolver, Initiator, IpVersion, Outbound, OutboundInfo, OutboundKind, PacketSession, UdpIp,
++    Address, BoxStream, DialCx, EasyTierControl, EasyTierNodeStatus, EasyTierPeerSnapshot,
++    EasyTierState, HostResolver, Initiator, IpVersion, Outbound, OutboundInfo, OutboundKind,
++    PacketSession, UdpIp,
  };
  use concord_config::proxy::{EasyTierOpts, ProxyDef};
  use tokio::time::timeout;
  
  use self::generation::Generation;
 -use self::lifecycle::{Runs, Spec};
-+use self::lifecycle::{RunState, Runs, Spec};
++use self::lifecycle::{RunState, Runs, Spec, StatusSnapshot};
  use crate::ctx::{BuildCtx, BuildError};
  use crate::node::Egress;
  use crate::stack::{Congestion, IpStream, SessionTunnel, StackSession};
-@@ -43,6 +43,7 @@ fn unspecified(v6: bool) -> SocketAddr {
+@@ -43,6 +44,7 @@ fn unspecified(v6: bool) -> SocketAddr {
  struct EasyTier {
      info: OutboundInfo,
      zone: Arc<str>,
@@ -656,16 +1143,53 @@ index 7cbbc02..117c7e9 100644
      runs: Runs,
  }
  
-@@ -185,6 +186,144 @@ impl Outbound for EasyTier {
+@@ -112,6 +114,7 @@ impl Outbound for EasyTier {
+     }
+ 
+     async fn connect(&self, cx: &DialCx<'_>, dst: &Address) -> io::Result<BoxStream> {
++        self.runs.touch_activity();
+         let node = self.runs.current(cx).await?;
+         let (ip, port) = match dst {
+             Address::Socket(addr) => (ipv4_only(addr.ip())?, addr.port()),
+@@ -139,6 +142,7 @@ impl Outbound for EasyTier {
+         cx: &DialCx<'_>,
+         hint: &Address,
+     ) -> io::Result<Arc<dyn PacketSession>> {
++        self.runs.touch_activity();
+         let node = self.runs.current(cx).await?;
+         if let Address::Socket(addr) = hint {
+             ipv4_only(addr.ip())?;
+@@ -166,6 +170,7 @@ impl Outbound for EasyTier {
+     }
+ 
+     async fn exchange_dns(&self, cx: &DialCx<'_>, query: &[u8]) -> Option<io::Result<Vec<u8>>> {
++        self.runs.touch_activity();
+         let answered = async {
+             let node = self.runs.current(cx).await?;
+             dns::answer(query, &self.zone, &node.peers())
+@@ -174,6 +179,7 @@ impl Outbound for EasyTier {
+     }
+ 
+     async fn resolve_udp(&self, cx: &DialCx<'_>, host: &str) -> Option<io::Result<UdpIp>> {
++        self.runs.touch_activity();
+         let resolved = async {
+             let node = self.runs.current(cx).await?;
+             resolve(&node, &self.zone, &*cx.env.resolver, host).await
+@@ -185,6 +191,157 @@ impl Outbound for EasyTier {
                  .map_err(|err| io::Error::other(format!("can't resolve ip: {err}"))),
          )
      }
 +
-+    async fn easytier_status(&self, activate: bool) -> Option<EasyTierNodeStatus> {
++    async fn easytier_status(&self, control: EasyTierControl) -> Option<EasyTierNodeStatus> {
 +        let name = self.info.name.to_string();
 +        let zone = self.zone.to_string();
 +        let fallback_hostname = self.hostname.to_string();
-+        match self.runs.status(activate).await {
++        let StatusSnapshot {
++            state,
++            idle_timeout_secs,
++            idle_seconds,
++        } = self.runs.status(control).await;
++        match state {
 +            RunState::Idle => Some(EasyTierNodeStatus {
 +                name,
 +                state: EasyTierState::Idle,
@@ -675,6 +1199,8 @@ index 7cbbc02..117c7e9 100644
 +                p2p_count: 0,
 +                relay_count: 0,
 +                error: None,
++                idle_timeout_secs,
++                idle_seconds: None,
 +                peers: Vec::new(),
 +            }),
 +            RunState::Starting => Some(EasyTierNodeStatus {
@@ -686,6 +1212,8 @@ index 7cbbc02..117c7e9 100644
 +                p2p_count: 0,
 +                relay_count: 0,
 +                error: None,
++                idle_timeout_secs,
++                idle_seconds: None,
 +                peers: Vec::new(),
 +            }),
 +            RunState::Failed(err) => Some(EasyTierNodeStatus {
@@ -697,6 +1225,8 @@ index 7cbbc02..117c7e9 100644
 +                p2p_count: 0,
 +                relay_count: 0,
 +                error: Some(err),
++                idle_timeout_secs,
++                idle_seconds: None,
 +                peers: Vec::new(),
 +            }),
 +            RunState::Running(generation) => {
@@ -793,6 +1323,8 @@ index 7cbbc02..117c7e9 100644
 +                    p2p_count,
 +                    relay_count,
 +                    error: None,
++                    idle_timeout_secs,
++                    idle_seconds,
 +                    peers,
 +                })
 +            }
@@ -801,7 +1333,7 @@ index 7cbbc02..117c7e9 100644
  }
  
  struct Udp {
-@@ -243,6 +382,7 @@ pub(crate) fn build(
+@@ -243,6 +400,7 @@ pub(crate) fn build(
              ..info
          },
          zone: Arc::from(overlay::zone(&opts.tld_dns_zone)),
@@ -809,6 +1341,20 @@ index 7cbbc02..117c7e9 100644
          runs: Runs::new(spec(opts, instance_name, egress, state, ctx)),
      }))
  }
+diff --git a/crates/proxy/src/easytier/underlay.rs b/crates/proxy/src/easytier/underlay.rs
+index 94ec4ae..bac0e1d 100644
+--- a/crates/proxy/src/easytier/underlay.rs
++++ b/crates/proxy/src/easytier/underlay.rs
+@@ -37,6 +37,9 @@ impl Reach {
+         let route = if egress.is_via() {
+             Route::Via
+         } else {
++            // Allow EasyTier's own physical underlay P2P TCP6 dialing (matching `bind_udp` UDP6)
++            // without enabling global TUN/DNS `ipv6`.
++            own.ipv6 = true;
+             if let Some(resolver) = outside_mesh {
+                 own.resolver = resolver.clone();
+             }
 diff --git a/plugins/easytier/build.rs b/plugins/easytier/build.rs
 new file mode 100644
 index 0000000..3e69711

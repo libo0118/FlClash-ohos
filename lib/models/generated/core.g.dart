@@ -516,6 +516,8 @@ _VpnOptions _$VpnOptionsFromJson(Map<String, dynamic> json) => _VpnOptions(
           .toList() ??
       const [],
   desiredMode: json['desiredMode'] as String? ?? 'rule',
+  easyTierIdleTimeoutMinutes:
+      (json['easyTierIdleTimeoutMinutes'] as num?)?.toInt() ?? 3,
 );
 
 Map<String, dynamic> _$VpnOptionsToJson(_VpnOptions instance) =>
@@ -537,6 +539,7 @@ Map<String, dynamic> _$VpnOptionsToJson(_VpnOptions instance) =>
       'autoDirectOnUpstreamGateway': instance.autoDirectOnUpstreamGateway,
       'upstreamGatewayAnchors': instance.upstreamGatewayAnchors,
       'desiredMode': instance.desiredMode,
+      'easyTierIdleTimeoutMinutes': instance.easyTierIdleTimeoutMinutes,
     };
 
 _Delay _$DelayFromJson(Map<String, dynamic> json) => _Delay(

@@ -6,6 +6,19 @@ import 'package:fl_clash/providers/core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:riverpod/riverpod.dart';
 
+const easyTierIdleTimeoutOptions = [1, 3, 5, 10, 15, 30, 0];
+
+List<int> easyTierIdleTimeoutChoices(int current) =>
+    easyTierIdleTimeoutOptions.contains(current)
+    ? easyTierIdleTimeoutOptions
+    : [current, ...easyTierIdleTimeoutOptions];
+
+String formatEasyTierIdleTimeout(int minutes) => switch (minutes) {
+  0 => '关闭（不自动休眠）',
+  3 => '3 分钟（默认）',
+  _ => '$minutes 分钟',
+};
+
 @immutable
 class EasyTierMonitorState {
   final EasyTierStatusSnapshot snapshot;
@@ -93,15 +106,24 @@ class EasyTierStatus extends Notifier<EasyTierMonitorState> {
     _activateFollowUp = false;
   }
 
-  Future<void> refresh({bool activate = false}) {
-    if (activate) {
+  Future<void> refresh({
+    bool activate = false,
+    bool sleep = false,
+    int? idleTimeoutSecs,
+  }) {
+    if (activate || sleep) {
       _cancelFollowUp();
     }
+    final isPassive = !activate && !sleep && idleTimeoutSecs == null;
     final active = _inFlight;
-    if (active != null && !activate) {
+    if (active != null && isPassive) {
       return active;
     }
-    final task = _runRefresh(activate: activate);
+    final task = _runRefresh(
+      activate: activate,
+      sleep: sleep,
+      idleTimeoutSecs: idleTimeoutSecs,
+    );
     _inFlight = task;
     return task.whenComplete(() {
       if (identical(_inFlight, task)) {
@@ -110,17 +132,18 @@ class EasyTierStatus extends Notifier<EasyTierMonitorState> {
     });
   }
 
-  Future<void> _runRefresh({required bool activate}) async {
-    state = state.copyWith(
-      loading: true,
-      activating: activate || state.activating,
-      clearError: true,
-    );
+  Future<void> sleepNow() => refresh(sleep: true);
+
+  Future<void> updateIdleTimeoutMinutes(int minutes) async {
+    final normalized = minutes < 0 ? 0 : minutes;
+    ref
+        .read(vpnSettingProvider.notifier)
+        .update((s) => s.copyWith(easyTierIdleTimeoutMinutes: normalized));
     try {
       final snapshot = await ref
           .read(coreHandlerProvider)
           .api
-          .getEasyTierStatus(activate: activate);
+          .getEasyTierStatus(activate: false, idleTimeoutSecs: normalized * 60);
       if (!ref.mounted) return;
       state = EasyTierMonitorState(
         snapshot: snapshot,
@@ -128,7 +151,41 @@ class EasyTierStatus extends Notifier<EasyTierMonitorState> {
         activating: false,
         updatedAt: DateTime.now(),
       );
-      _maybeScheduleStartingFollowUp(snapshot, initiatedByActivate: activate);
+    } catch (_) {
+      // Setting is already persisted in vpnSettingProvider and will be
+      // applied by the core when the VPN service starts.
+    }
+  }
+
+  Future<void> _runRefresh({
+    required bool activate,
+    required bool sleep,
+    int? idleTimeoutSecs,
+  }) async {
+    state = state.copyWith(
+      loading: true,
+      activating: !sleep && (activate || state.activating),
+      clearError: true,
+    );
+    try {
+      final snapshot = await ref
+          .read(coreHandlerProvider)
+          .api
+          .getEasyTierStatus(
+            activate: activate,
+            sleep: sleep,
+            idleTimeoutSecs: idleTimeoutSecs,
+          );
+      if (!ref.mounted) return;
+      state = EasyTierMonitorState(
+        snapshot: snapshot,
+        loading: false,
+        activating: false,
+        updatedAt: DateTime.now(),
+      );
+      if (!sleep) {
+        _maybeScheduleStartingFollowUp(snapshot, initiatedByActivate: activate);
+      }
     } catch (error) {
       if (!ref.mounted) return;
       _cancelFollowUp();
